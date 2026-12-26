@@ -1,31 +1,68 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
-import { AppDatePicker } from "@/components/app-date-picker";
-import { AppAmountInput, AppButton, AppInput, AppSelect } from "@/components/ui-controls";
-import { invalidateQuery } from "@/lib/client-query-cache";
-import { RowDialog } from "@/components/row-dialog";
+import { useMemo, useState } from "react";
 import { useCurrency } from "@/components/currency-provider";
+import { Card, EmptyState, Loading, Money, PageHeader, TransactionRow } from "@/components/panel";
+import { TransactionDialog } from "@/components/transaction-dialog";
+import { AppButton, AppInput, AppSelect, Segmented } from "@/components/ui-controls";
+import { Icon } from "@/components/icons";
+import { byId, loadLedger, NO_CATEGORY, swatch, totals, TRANSACTION_TYPES, type Ledger, type Transaction } from "@/lib/finance";
+import { useQuery } from "@/lib/hooks";
+import { today } from "@/lib/dates";
 
-type Account = { id: string; name: string };
-type Category = { id: string; name: string; category_type: "income" | "expense" };
-type Transaction = { id: string; transaction_type: "income" | "expense" | "transfer"; amount: number; occurred_on: string; note: string; account_id: string; to_account_id: string | null; category_id: string | null; categories: { name: string }[]; accounts: { name: string }[] };
-const PAGE_SIZE = 20;
+const PAGE = 50;
+const number = new Intl.NumberFormat("fa-IR");
+
+/** Title, detail line and colour of a transaction, shared by every list that shows one. */
+export function describe(row: Transaction, accounts: Map<string, { name: string }>, categories: Map<string, { name: string; color: string }>) {
+  const account = accounts.get(row.account_id ?? "")?.name ?? "بدون حساب"; const category = categories.get(row.category_id ?? "");
+  if (row.transaction_type === "transfer") return { title: row.note || "انتقال", detail: `${account} ← ${accounts.get(row.to_account_id ?? "")?.name ?? "بدون حساب"}`, color: "#8a93a3" };
+  const name = category?.name ?? NO_CATEGORY;
+  return { title: row.note || name, detail: row.note ? `${name} · ${account}` : account, color: swatch(category?.color) };
+}
 
 export function TransactionsWorkspace() {
-  const { format, formatDate, label: currencyLabel, toStorage, code } = useCurrency(); const supabase = useMemo(() => createClient(), []);
-  const [accounts, setAccounts] = useState<Account[]>([]); const [categories, setCategories] = useState<Category[]>([]); const [items, setItems] = useState<Transaction[]>([]); const [hasMore, setHasMore] = useState(false);
-  const [type, setType] = useState<Transaction["transaction_type"]>("expense"); const [amount, setAmount] = useState(""); const [note, setNote] = useState(""); const [accountId, setAccountId] = useState(""); const [categoryId, setCategoryId] = useState(""); const [toAccountId, setToAccountId] = useState(""); const [date, setDate] = useState("");
-  const [status, setStatus] = useState("در حال آماده‌سازی…"); const [saving, setSaving] = useState(false); const [ready, setReady] = useState(false); const [selected, setSelected] = useState<Transaction | null>(null);
-  const choices = categories.filter((item) => item.category_type === type);
-  async function loadTransactions(offset = 0, append = false) { const rows = await supabase.from("transactions").select("id,transaction_type,amount,occurred_on,note,account_id,to_account_id,category_id,categories(name),accounts!transactions_account_id_fkey(name)").order("occurred_on", { ascending: false }).order("created_at", { ascending: false }).range(offset, offset + PAGE_SIZE); if (rows.error) return setStatus(rows.error.message); const page = rows.data as Transaction[]; setItems((old) => append ? [...old, ...page.slice(0, PAGE_SIZE)] : page.slice(0, PAGE_SIZE)); setHasMore(page.length > PAGE_SIZE); }
-  async function load() { const { data: { user } } = await supabase.auth.getUser(); if (!user) return setStatus("برای ثبت تراکنش وارد شو."); const transactions = loadTransactions(); const [a, c] = await Promise.all([supabase.from("accounts").select("id,name").is("archived_at", null), supabase.from("categories").select("id,name,category_type").is("archived_at", null)]); if (a.error || c.error) return setStatus("دریافت داده ناموفق بود."); setAccounts(a.data as Account[]); setCategories(c.data as Category[]); setAccountId((old) => old || a.data?.[0]?.id || ""); setCategoryId((old) => old || c.data?.find((item) => item.category_type === "expense")?.id || ""); await transactions; setReady(true); setStatus(""); }
-  useEffect(() => { void load(); }, []); useEffect(() => { const current = new Date(); setDate([current.getFullYear(), String(current.getMonth() + 1).padStart(2, "0"), String(current.getDate()).padStart(2, "0")].join("-")); }, []);
-  function setTransaction(item: Transaction) { setSelected(item); setType(item.transaction_type); setAmount(String(item.amount / (code === "IRT" ? 10 : 1))); setNote(item.note); setDate(item.occurred_on); setAccountId(item.account_id); setCategoryId(item.category_id ?? ""); setToAccountId(item.to_account_id ?? ""); }
-  async function save(event: FormEvent, editing = false) { event.preventDefault(); const value = Number(amount.replaceAll(",", "").replaceAll("٬", "")); if (!Number.isSafeInteger(value) || value <= 0) return setStatus("مبلغ معتبر وارد کن."); if (!accountId || (type === "transfer" && (!toAccountId || toAccountId === accountId))) return setStatus("حساب مبدأ و مقصد را درست انتخاب کن."); setSaving(true); const values = { transaction_type: type, amount: toStorage(value), occurred_on: date, account_id: accountId, to_account_id: type === "transfer" ? toAccountId : null, category_id: type === "transfer" ? null : categoryId, note: note.trim() }; const { data: { user } } = await supabase.auth.getUser(); const result = editing && selected ? await supabase.from("transactions").update(values).eq("id", selected.id) : await supabase.from("transactions").insert({ user_id: user?.id, ...values }); setSaving(false); if (result.error) return setStatus("ثبت ناموفق بود: " + result.error.message); invalidateQuery("overview:transactions"); invalidateQuery("reports:transactions"); setSelected(null); setAmount(""); setNote(""); setToAccountId(""); setStatus(editing ? "تغییرات ذخیره شد." : "تراکنش ثبت شد."); await loadTransactions(); }
-  async function remove() { if (!selected || !confirm("این تراکنش حذف شود؟")) return; setSaving(true); const result = await supabase.from("transactions").delete().eq("id", selected.id); setSaving(false); if (result.error) return setStatus(result.error.message); invalidateQuery("overview:transactions"); invalidateQuery("reports:transactions"); setSelected(null); await loadTransactions(); }
-  const fields = <><label>مبلغ ({currencyLabel})<AppAmountInput value={amount} onValueChange={setAmount} required /></label><label>تاریخ<AppDatePicker value={date} onChange={setDate} /></label><label>حساب<AppSelect value={accountId} onValueChange={setAccountId} options={accounts.map((item) => ({ value: item.id, label: item.name }))} /></label>{type === "transfer" ? <label>حساب مقصد<AppSelect value={toAccountId} onValueChange={setToAccountId} options={accounts.filter((item) => item.id !== accountId).map((item) => ({ value: item.id, label: item.name }))} /></label> : <label>دسته‌بندی<AppSelect value={categoryId} onValueChange={setCategoryId} options={choices.map((item) => ({ value: item.id, label: item.name }))} /></label>}<label><span>یادداشت</span><AppInput value={note} onChange={(event) => setNote(event.target.value)} /></label></>;
-  const types = <div className="transaction-composer__types">{([ ["expense", "هزینه"], ["income", "درآمد"], ["transfer", "انتقال"] ] as const).map(([value, label]) => <button className={type === value ? "is-active" : ""} type="button" key={value} onClick={() => setType(value)}>{label}</button>)}</div>;
-  return <div className="transactions-workspace"><form className="transaction-composer" onSubmit={(event) => void save(event)}><div className="transaction-composer__header"><div><p className="eyebrow">NEW ENTRY</p><h2>تراکنش تازه</h2></div>{types}</div><div className="transaction-composer__fields">{fields}</div><div className="transaction-composer__footer"><p className="transaction-composer__hint">{status || "پس از ثبت، مانده و گزارش‌ها فوراً به‌روز می‌شوند."}</p><AppButton disabled={saving || !ready}>{saving ? "در حال ثبت…" : "ثبت تراکنش"}</AppButton></div></form><section className="transactions-ledger"><div className="transaction-list__heading"><p className="eyebrow">LATEST ENTRIES</p><span>{items.length} تراکنش</span></div>{items.map((item) => <article className="transaction-row transaction-row--interactive" tabIndex={0} role="button" key={item.id} onClick={() => setTransaction(item)} onKeyDown={(event) => { if (event.key === "Enter") setTransaction(item); }}><div><strong>{item.note || item.categories[0]?.name || "انتقال"}</strong><span>{item.accounts[0]?.name ?? "بدون حساب"} · {formatDate(item.occurred_on)}</span></div><b className={item.transaction_type === "income" ? "positive" : item.transaction_type === "expense" ? "negative" : ""}>{item.transaction_type === "income" ? "+" : item.transaction_type === "expense" ? "−" : "↔"} {format(item.amount)} {currencyLabel}</b></article>)}{hasMore && <button className="load-more" type="button" onClick={() => void loadTransactions(items.length, true)}>بارگذاری بیشتر</button>}</section>{selected && <RowDialog title="ویرایش تراکنش" onClose={() => setSelected(null)}><form className="row-dialog__form" onSubmit={(event) => void save(event, true)}>{types}{fields}<AppButton disabled={saving}>{saving ? "در حال ذخیره…" : "ذخیره تغییرات"}</AppButton><button className="row-dialog__danger" type="button" onClick={() => void remove()}>حذف تراکنش</button></form></RowDialog>}</div>;
+  const { data, error, reload } = useQuery(loadLedger); const { ready } = useCurrency();
+  const [dialog, setDialog] = useState<Transaction | "new" | null>(null);
+  return <>
+    <PageHeader title="تراکنش‌ها" description="درآمد، هزینه و انتقال بین حساب‌ها"><AppButton icon="plus" disabled={!data || !ready} onClick={() => setDialog("new")}>ثبت تراکنش</AppButton></PageHeader>
+    {data && ready ? <TransactionList ledger={data} onSelect={setDialog} /> : <Loading error={error} retry={reload} />}
+    {data && dialog && <TransactionDialog key={dialog === "new" ? "new" : dialog.id} ledger={data} initial={dialog === "new" ? undefined : dialog} onClose={() => setDialog(null)} onSaved={reload} />}
+  </>;
+}
+
+function TransactionList({ ledger, onSelect }: { ledger: Ledger; onSelect: (row: Transaction) => void }) {
+  const { formatDate } = useCurrency();
+  const [search, setSearch] = useState(""); const [type, setType] = useState<"all" | Transaction["transaction_type"]>("all"); const [account, setAccount] = useState("all"); const [category, setCategory] = useState("all"); const [limit, setLimit] = useState(PAGE);
+  const accounts = useMemo(() => byId(ledger.accounts), [ledger.accounts]); const categories = useMemo(() => byId(ledger.categories), [ledger.categories]);
+  const rows = useMemo(() => {
+    const term = search.trim().toLocaleLowerCase("fa");
+    return ledger.transactions.filter((row) => (type === "all" || row.transaction_type === type) && (account === "all" || row.account_id === account || row.to_account_id === account) && (category === "all" || row.category_id === category)
+      && (!term || [row.note, categories.get(row.category_id ?? "")?.name, accounts.get(row.account_id ?? "")?.name].some((text) => text?.toLocaleLowerCase("fa").includes(term))));
+  }, [ledger.transactions, search, type, account, category, accounts, categories]);
+  const days = useMemo(() => {
+    const groups = new Map<string, Transaction[]>();
+    for (const row of rows) groups.set(row.occurred_on, [...groups.get(row.occurred_on) ?? [], row]);
+    return [...groups];
+  }, [rows]);
+  // Whole days only, so a day's total always covers every row listed under it.
+  const visible: typeof days = []; let shown = 0;
+  for (const day of days) { if (shown >= limit) break; visible.push(day); shown += day[1].length; }
+  const sums = totals(rows); const now = today();
+
+  if (!ledger.transactions.length) return <Card><EmptyState icon="list" title="هنوز تراکنشی ثبت نشده"><p>با دکمهٔ «ثبت تراکنش» اولین درآمد یا هزینه‌ات را وارد کن.</p></EmptyState></Card>;
+  return <>
+    <div className="filters">
+      <label className="search"><Icon name="search" size={18} /><AppInput type="search" aria-label="جست‌وجو در تراکنش‌ها" placeholder="جست‌وجو…" value={search} onChange={(event) => { setSearch(event.target.value); setLimit(PAGE); }} /></label>
+      <Segmented label="نوع" value={type} onChange={(value) => { setType(value); setCategory("all"); setLimit(PAGE); }} options={[["all", "همه"], ...Object.entries(TRANSACTION_TYPES) as [Transaction["transaction_type"], string][]]} />
+      <AppSelect aria-label="حساب" value={account} onValueChange={setAccount} options={[{ value: "all", label: "همهٔ حساب‌ها" }, ...ledger.accounts.map((item) => ({ value: item.id, label: item.name }))]} />
+      {type !== "transfer" && <AppSelect aria-label="دسته" value={category} onValueChange={setCategory} options={[{ value: "all", label: "همهٔ دسته‌ها" }, ...ledger.categories.filter((item) => type === "all" || item.category_type === type).map((item) => ({ value: item.id, label: item.name }))]} />}
+    </div>
+    <Card className="card--list">
+      <div className="list-summary"><span>{number.format(rows.length)} تراکنش</span><span>درآمد <b className="is-positive"><Money amount={sums.income} compact /></b></span><span>هزینه <b><Money amount={sums.expense} compact /></b></span></div>
+      {!rows.length && <EmptyState icon="search" title="چیزی پیدا نشد"><p>جست‌وجو یا فیلترها را تغییر بده.</p></EmptyState>}
+      {visible.map(([date, items]) => { const { net } = totals(items); return <section className="day" key={date}><header><h3>{date === now ? "امروز" : formatDate(date)}</h3>{net !== 0 && <Money amount={net} sign={net > 0 ? "+" : "−"} />}</header>{items.map((row) => <TransactionRow key={row.id} row={row} {...describe(row, accounts, categories)} onClick={() => onSelect(row)} />)}</section>; })}
+      {shown < rows.length && <div className="more"><AppButton variant="soft" onClick={() => setLimit(shown + PAGE)}>نمایش بیشتر</AppButton></div>}
+    </Card>
+  </>;
 }

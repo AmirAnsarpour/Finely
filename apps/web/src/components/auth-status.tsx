@@ -2,11 +2,28 @@
 
 import { useSearchParams } from "next/navigation";
 
+const notices: Record<string, string> = {
+  "confirm-email": "اگر این ایمیل تازه است، لینک تأیید را برایش فرستادیم. اگر قبلاً حساب داشته‌ای، از «ورود» استفاده کن.",
+  "reset-sent": "اگر حسابی با این ایمیل باشد، لینک ساخت رمز تازه برایش ارسال شد.",
+  "signed-out": "از این دستگاه خارج شدی. دوباره وارد شو.",
+};
+const errors: Record<string, string> = {
+  credentials: "ایمیل یا رمز عبور درست نیست.",
+  unconfirmed: "ایمیلت هنوز تأیید نشده است. لینک تأیید را در صندوق ورودی‌ات باز کن.",
+  exists: "با این ایمیل قبلاً حساب ساخته شده است. وارد شو یا رمزت را بازیابی کن.",
+  weak: "رمز عبور باید حداقل ۸ کاراکتر و سخت‌حدس باشد.",
+  rate: "تعداد تلاش‌ها زیاد بود. چند دقیقهٔ دیگر امتحان کن.",
+  confirm: "این لینک منقضی شده یا قبلاً استفاده شده است.",
+};
+
 export function AuthStatus() {
-  const searchParams = useSearchParams();
-  const error = searchParams.get("error");
-  const notice = searchParams.get("notice");
-  if (notice === "confirm-email") return <p className="auth-form__message" role="status">لینک تأیید به ایمیلت ارسال شد. بعد از تأیید، راه‌اندازی حسابت را ادامه می‌دهی.</p>;
-  if (error) return <p className="auth-form__message" role="alert">ورود یا ساخت حساب انجام نشد. ایمیل و رمز را بررسی کن و دوباره تلاش کن.</p>;
-  return null;
+  const params = useSearchParams(); const error = params.get("error"); const notice = notices[params.get("notice") ?? ""];
+  if (error) return <p className="message is-error" role="alert">{errors[error] ?? "انجام نشد. کمی بعد دوباره امتحان کن."}</p>;
+  return notice ? <p className="message" role="status">{notice}</p> : null;
+}
+
+/** Carries the page the visitor was heading to through the login form. */
+export function AuthNext() {
+  const next = useSearchParams().get("next");
+  return next ? <input type="hidden" name="next" value={next} /> : null;
 }

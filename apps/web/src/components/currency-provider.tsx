@@ -2,50 +2,51 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { formatDate, type Calendar } from "@/lib/dates";
+import { applyTheme } from "@/lib/theme";
 
-const labels: Record<string, string> = { IRT: "تومان", IRR: "ریال", USD: "دلار", EUR: "یورو" };
-type CurrencyValue = {
-  code: string; label: string; calendar: "jalali" | "gregorian"; weekStartDay: number;
-  format: (amount: number) => string; formatCompact: (amount: number) => string;
-  toStorage: (amount: number) => number; formatDate: (date: string) => string;
-};
-const number = new Intl.NumberFormat("fa-IR");
-const fallback: CurrencyValue = { code: "IRT", label: labels.IRT, calendar: "jalali", weekStartDay: 6, format: (amount) => number.format(amount / 10), formatCompact: (amount) => number.format(amount / 10), toStorage: (amount) => amount * 10, formatDate: (date) => date };
-const CurrencyContext = createContext<CurrencyValue>(fallback);
+// Every stored amount is in rial. Only units with a fixed ratio to it are offered: a foreign currency would need a dated exchange rate.
+const UNITS = { IRT: { label: "تومان", divisor: 10 }, IRR: { label: "ریال", divisor: 1 } };
+export type CurrencyCode = keyof typeof UNITS;
+export const CURRENCY_OPTIONS = [{ value: "IRT", label: "تومان" }, { value: "IRR", label: "ریال" }];
+export const toCurrencyCode = (code: unknown): CurrencyCode => code === "IRR" ? "IRR" : "IRT";
+
+export type Settings = { code: CurrencyCode; calendar: Calendar; week: number };
+const defaults: Settings = { code: "IRT", calendar: "jalali", week: 6 };
+const whole = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 0 });
+const short = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 });
+
+function build(settings: Settings, update: (settings: Settings) => void, ready: boolean) {
+  const { label, divisor } = UNITS[settings.code];
+  const toInput = (stored: number) => String(Math.round(Math.abs(stored) / divisor));
+  return {
+    ...settings, label, update, ready,
+    format: (amount: number) => whole.format(amount / divisor),
+    formatCompact: (amount: number) => {
+      const value = amount / divisor;
+      for (const [size, name] of [[1e9, "میلیارد"], [1e6, "میلیون"], [1e3, "هزار"]] as const) if (Math.abs(value) >= size) return `${short.format(value / size)} ${name}`;
+      return whole.format(value);
+    },
+    formatDate: (date: string) => formatDate(date, settings.calendar),
+    toInput,
+    /** `original` keeps the stored rial exact when the field was not touched (15 rial shows as 2 toman). */
+    toStorage: (input: string, original?: number) => original !== undefined && input === toInput(original) ? Math.abs(original) : Number(input) * divisor,
+  };
+}
+const CurrencyContext = createContext(build(defaults, () => {}, false));
 
 export function CurrencyProvider({ children }: { children: React.ReactNode }) {
-  const [settings, setSettings] = useState<{ code: string; calendar: "jalali" | "gregorian"; week: number }>({ code: "IRT", calendar: "jalali", week: 6 });
+  const [settings, setSettings] = useState(defaults); const [ready, setReady] = useState(false);
   useEffect(() => {
-    const supabase = createClient();
-    const load = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-      const { data } = await supabase.from("user_settings").select("currency_code,calendar_type,week_start_day").eq("user_id", user.id).maybeSingle();
-      if (data) setSettings({ code: data.currency_code ?? "IRT", calendar: data.calendar_type === "gregorian" ? "gregorian" : "jalali", week: data.week_start_day ?? 6 });
-    };
-    void load();
-    const update = (event: Event) => {
-      const detail = (event as CustomEvent<{ currency: string; calendar: string; week: number }>).detail;
-      if (detail?.currency) setSettings({ code: detail.currency, calendar: detail.calendar === "gregorian" ? "gregorian" : "jalali", week: detail.week ?? 6 });
-    };
-    window.addEventListener("finely:settings-updated", update);
-    return () => window.removeEventListener("finely:settings-updated", update);
+    void (async () => {
+      const db = createClient(); const { data: { user } } = await db.auth.getUser();
+      if (user) {
+        const { data } = await db.from("user_settings").select("currency_code,calendar_type,week_start_day,theme").eq("user_id", user.id).maybeSingle();
+        if (data) { setSettings({ code: toCurrencyCode(data.currency_code), calendar: data.calendar_type === "gregorian" ? "gregorian" : "jalali", week: data.week_start_day ?? 6 }); applyTheme(data.theme); }
+      }
+    })().catch((error) => console.error("[finely]", error)).finally(() => setReady(true));
   }, []);
-  const value = useMemo<CurrencyValue>(() => {
-    const divisor = settings.code === "IRT" ? 10 : 1;
-    const formatter = new Intl.NumberFormat("fa-IR");
-    const short = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 });
-    const display = (amount: number) => amount / divisor;
-    const formatCompact = (amount: number) => {
-      const visible = display(amount); const abs = Math.abs(visible);
-      if (abs >= 1_000_000_000) return `${short.format(visible / 1_000_000_000)} میلیارد`;
-      if (abs >= 1_000_000) return `${short.format(visible / 1_000_000)} میلیون`;
-      if (abs >= 1_000) return `${short.format(visible / 1_000)} هزار`;
-      return formatter.format(visible);
-    };
-    const formatDate = (date: string) => new Intl.DateTimeFormat(settings.calendar === "jalali" ? "fa-IR-u-ca-persian" : "fa-IR-u-ca-gregory", { day: "numeric", month: "long", year: "numeric" }).format(new Date(`${date}T00:00:00`));
-    return { code: settings.code, label: labels[settings.code] ?? labels.IRT, calendar: settings.calendar, weekStartDay: settings.week, format: (amount) => formatter.format(display(amount)), formatCompact, toStorage: (amount) => amount * divisor, formatDate };
-  }, [settings]);
+  const value = useMemo(() => build(settings, setSettings, ready), [settings, ready]);
   return <CurrencyContext.Provider value={value}>{children}</CurrencyContext.Provider>;
 }
 

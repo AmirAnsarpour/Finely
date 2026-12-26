@@ -22,6 +22,7 @@ export async function proxy(request: NextRequest) {
   if (!claims && (request.nextUrl.pathname.startsWith("/app") || request.nextUrl.pathname.startsWith("/onboarding"))) {
     const redirect = request.nextUrl.clone();
     redirect.pathname = "/login";
+    redirect.search = "";
     redirect.searchParams.set("next", request.nextUrl.pathname);
     return NextResponse.redirect(redirect);
   }

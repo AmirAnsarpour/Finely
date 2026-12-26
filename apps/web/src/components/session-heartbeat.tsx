@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { createClient } from "@/lib/supabase/client";
 
 const deviceStorageKey = "finely.device-id";
@@ -17,30 +17,38 @@ export function currentDeviceId() {
 function deviceLabel() {
   const agent = navigator.userAgent;
   const browser = agent.includes("Edg/") ? "Microsoft Edge" : agent.includes("Firefox/") ? "Firefox" : agent.includes("Chrome/") ? "Chrome" : agent.includes("Safari/") ? "Safari" : "مرورگر";
-  const system = navigator.platform.includes("Mac") ? "macOS" : navigator.platform.includes("Win") ? "Windows" : /iPhone|iPad/.test(agent) ? "iPhone / iPad" : /Android/.test(agent) ? "Android" : "دستگاه ناشناس";
+  const system = /iPhone|iPad/.test(agent) ? "iPhone / iPad" : /Android/.test(agent) ? "Android" : navigator.platform.includes("Mac") ? "macOS" : navigator.platform.includes("Win") ? "Windows" : "دستگاه ناشناس";
   return `${browser} · ${system}`;
 }
 
-export function SessionHeartbeat() {
-  const supabase = useMemo(() => createClient(), []);
+async function leave() {
+  localStorage.removeItem(deviceStorageKey);
+  await createClient().auth.signOut({ scope: "local" });
+  window.location.replace("/login?notice=signed-out");
+}
 
+export function SessionHeartbeat() {
   useEffect(() => {
     let lastSent = 0;
     const send = async () => {
       if (document.visibilityState === "hidden" || Date.now() - lastSent < 60_000) return;
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-      const id = currentDeviceId();
-      const revoked = await supabase.from("revoked_device_sessions").select("device_id").eq("device_id", id).maybeSingle();
-      if (revoked.data) { localStorage.removeItem(deviceStorageKey); await supabase.auth.signOut({ scope: "local" }); return; }
       lastSent = Date.now();
-      await supabase.from("user_sessions").upsert({ user_id: user.id, device_id: id, device_label: deviceLabel(), last_seen_at: new Date().toISOString() }, { onConflict: "user_id,device_id" });
+      const db = createClient();
+      const { data: { user }, error } = await db.auth.getUser();
+      // The server forgets a revoked session, so only a definite rejection signs out; a network failure must not.
+      if (error && (error.name === "AuthSessionMissingError" || error.status === 401 || error.status === 403)) return leave();
+      if (!user) { lastSent = 0; return; }
+      const id = currentDeviceId();
+      const revoked = await db.from("revoked_device_sessions").select("device_id").eq("device_id", id).maybeSingle();
+      if (revoked.data) return leave();
+      await db.from("user_sessions").upsert({ user_id: user.id, device_id: id, device_label: deviceLabel(), last_seen_at: new Date().toISOString() }, { onConflict: "user_id,device_id" });
     };
-    void send();
-    const interval = window.setInterval(() => void send(), 5 * 60_000);
-    document.addEventListener("visibilitychange", send);
-    return () => { window.clearInterval(interval); document.removeEventListener("visibilitychange", send); };
-  }, [supabase]);
+    const run = () => { send().catch((error) => console.error("[finely]", error)); };
+    run();
+    const interval = window.setInterval(run, 5 * 60_000);
+    document.addEventListener("visibilitychange", run);
+    return () => { window.clearInterval(interval); document.removeEventListener("visibilitychange", run); };
+  }, []);
 
   return null;
 }

@@ -1,37 +1,71 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
-import { AppButton } from "@/components/ui-controls";
-import { PanelSkeleton } from "@/components/panel-skeleton";
+import { useMemo, useState } from "react";
+import { FlowChart } from "@/components/charts";
 import { useCurrency } from "@/components/currency-provider";
+import { Card, EmptyState, Loading, Money, PageHeader, Progress, TransactionRow } from "@/components/panel";
+import { describe } from "@/components/transactions-workspace";
+import { AppButton } from "@/components/ui-controls";
+import { Icon } from "@/components/icons";
+import { byId, loadLedger, NO_CATEGORY, sumByCategory, totals, TRANSACTION_TYPES, type Ledger, type Transaction } from "@/lib/finance";
+import { useQuery } from "@/lib/hooks";
+import { dateParts, daysInMonth, monthKey, monthLabel, monthName, shiftMonth, today } from "@/lib/dates";
 
-type Tx = { id: string; transaction_type: "income" | "expense" | "transfer"; amount: number; occurred_on: string; note: string; category_id: string | null; categories: { name: string; color: string }[] };
-type Budget = { category_id: string; monthly_limit: number; categories: { name: string; color: string }[] };
-type Props = { calendar: "jalali" | "gregorian" };
-const localeFor = (calendar: Props["calendar"]) => calendar === "jalali" ? "en-US-u-ca-persian" : "en-US-u-ca-gregory";
-function monthKey(date: string, calendar: Props["calendar"]) { const parts = new Intl.DateTimeFormat(localeFor(calendar), { year: "numeric", month: "2-digit" }).formatToParts(new Date(`${date}T00:00:00`)); return `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}`; }
-function dayNumber(date: string, calendar: Props["calendar"]) { return Number(new Intl.DateTimeFormat(localeFor(calendar), { day: "numeric" }).format(new Date(`${date}T00:00:00`))); }
+const percent = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 });
+const digits = new Intl.NumberFormat("fa-IR", { useGrouping: false });
 
 export function ReportsWorkspace() {
-  const { calendar, format, formatCompact, formatDate, label } = useCurrency(); const supabase = useMemo(() => createClient(), []);
-  const [transactions, setTransactions] = useState<Tx[]>([]); const [budgets, setBudgets] = useState<Budget[]>([]); const [loading, setLoading] = useState(true); const [selected, setSelected] = useState(""); const [currentMonth, setCurrentMonth] = useState("");
-  useEffect(() => { void (async () => { const [tx, budget] = await Promise.all([supabase.from("transactions").select("id,transaction_type,amount,occurred_on,note,category_id,categories(name,color)").order("occurred_on", { ascending: false }), supabase.from("budgets").select("category_id,monthly_limit,categories(name,color)")]); if (!tx.error) setTransactions(tx.data as Tx[]); if (!budget.error) setBudgets(budget.data as Budget[]); setLoading(false); })(); }, [supabase]);
-  useEffect(() => setCurrentMonth(monthKey(new Date().toISOString().slice(0, 10), calendar)), [calendar]);
-  const months = useMemo(() => { const set = new Set(transactions.map((item) => monthKey(item.occurred_on, calendar))); if (currentMonth) set.add(currentMonth); return [...set].sort().slice(-12); }, [transactions, currentMonth]);
-  useEffect(() => setSelected((value) => months.includes(value) ? value : months.at(-1) ?? ""), [months]);
-  const monthLabel = (key: string) => { const item = transactions.find((row) => monthKey(row.occurred_on, calendar) === key); return item ? new Intl.DateTimeFormat(calendar === "jalali" ? "fa-IR-u-ca-persian" : "fa-IR-u-ca-gregory", { month: "long", year: "numeric" }).format(new Date(`${item.occurred_on}T00:00:00`)) : key; };
-  const selectedRows = useMemo(() => transactions.filter((item) => monthKey(item.occurred_on, calendar) === selected), [transactions, calendar, selected]);
-  const previous = months[Math.max(0, months.indexOf(selected) - 1)] ?? ""; const previousRows = useMemo(() => transactions.filter((item) => monthKey(item.occurred_on, calendar) === previous), [transactions, calendar, previous]);
-  const totals = (rows: Tx[]) => ({ income: rows.filter((item) => item.transaction_type === "income").reduce((sum, item) => sum + Number(item.amount), 0), expense: rows.filter((item) => item.transaction_type === "expense").reduce((sum, item) => sum + Number(item.amount), 0) });
-  const current = totals(selectedRows); const before = totals(previousRows); const net = current.income - current.expense; const savings = current.income ? net / current.income * 100 : 0;
-  const categories = useMemo(() => { const map = new Map<string, { name: string; color: string; amount: number }>(); selectedRows.filter((item) => item.transaction_type === "expense").forEach((item) => { const id = item.category_id ?? "uncategorized"; const old = map.get(id) ?? { name: item.categories[0]?.name ?? "بدون دسته", color: item.categories[0]?.color ?? "#6b7280", amount: 0 }; old.amount += Number(item.amount); map.set(id, old); }); return [...map.entries()].map(([id, item]) => ({ id, ...item, pct: current.expense ? item.amount / current.expense * 100 : 0 })).sort((a, b) => b.amount - a.amount); }, [selectedRows, current.expense]);
-  const incomeSources = useMemo(() => { const map = new Map<string, { name: string; color: string; amount: number }>(); selectedRows.filter((item) => item.transaction_type === "income").forEach((item) => { const id = item.category_id ?? "uncategorized"; const old = map.get(id) ?? { name: item.categories[0]?.name ?? "بدون دسته", color: item.categories[0]?.color ?? "#14804a", amount: 0 }; old.amount += Number(item.amount); map.set(id, old); }); return [...map.values()].map((item) => ({ ...item, pct: current.income ? item.amount / current.income * 100 : 0 })).sort((a, b) => b.amount - a.amount); }, [selectedRows, current.income]);
-  const biggest = useMemo(() => selectedRows.filter((item) => item.transaction_type === "expense").sort((a, b) => Number(b.amount) - Number(a.amount)).slice(0, 5), [selectedRows]);
-  const daily = useMemo(() => { const map = new Map<number, { income: number; expense: number }>(); selectedRows.forEach((item) => { const day = dayNumber(item.occurred_on, calendar); const old = map.get(day) ?? { income: 0, expense: 0 }; old[item.transaction_type === "income" ? "income" : "expense"] += item.transaction_type === "transfer" ? 0 : Number(item.amount); map.set(day, old); }); return [...map.entries()].sort(([a], [b]) => a - b).map(([day, value]) => ({ day, ...value })); }, [selectedRows, calendar]);
-  const trend = useMemo(() => months.map((key) => ({ key, ...totals(transactions.filter((item) => monthKey(item.occurred_on, calendar) === key)) })), [months, transactions, calendar]); const trendMax = Math.max(1, ...trend.flatMap((item) => [item.income, item.expense]));
-  const pct = (value: number, old: number, inverse = false) => !old ? "بدون مقایسه" : `${((value - old) / old * 100 >= 0 ? "+" : "")}${((value - old) / old * 100).toFixed(1)}٪ نسبت به ماه قبل${inverse ? "" : ""}`;
-  function download() { const rows = [["تاریخ", "نوع", "دسته", "یادداشت", "مبلغ"], ...selectedRows.map((item) => [item.occurred_on, item.transaction_type, item.categories[0]?.name ?? "", item.note, String(item.amount)])]; const blob = new Blob(["\ufeff" + rows.map((row) => row.map((value) => `\"${value.replaceAll("\"", "\"\"")}\"`).join(",")).join("\n")], { type: "text/csv;charset=utf-8" }); const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = `finely-report-${selected}.csv`; link.click(); URL.revokeObjectURL(url); }
-  if (loading) return <PanelSkeleton rows={7} />;
-  return <div className="reports-workspace"><section className="reports-toolbar"><div className="reports-months">{months.map((key) => <button type="button" key={key} className={selected === key ? "is-active" : ""} onClick={() => setSelected(key)}>{monthLabel(key)}</button>)}</div><AppButton type="button" onClick={download}>خروجی CSV</AppButton></section><section className="overview-summary reports-summary"><article className="overview-summary__balance" data-tooltip={`${format(net)} ${label}`} tabIndex={0}><span>خالص جریان پول</span><strong>{formatCompact(net)}</strong><small>{label}</small></article><article className="overview-summary__stat" data-tooltip={`${format(current.income)} ${label}`} tabIndex={0}><span>درآمد این ماه</span><strong className="positive">{formatCompact(current.income)}</strong><small>{pct(current.income, before.income)} · {label}</small></article><article className="overview-summary__stat" data-tooltip={`${format(current.expense)} ${label}`} tabIndex={0}><span>هزینه این ماه</span><strong className="negative">{formatCompact(current.expense)}</strong><small>{pct(current.expense, before.expense, true)} · {label}</small></article><article className="overview-summary__stat"><span>نرخ پس‌انداز</span><strong>{new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 }).format(savings)}٪</strong><small>از درآمد همین ماه</small></article></section><section className="report-grid"><article className="report-card"><header><div><p className="eyebrow">EXPENSE BREAKDOWN</p><h2>سهم دسته‌های هزینه</h2></div><span>{formatCompact(current.expense)} {label}</span></header>{categories.length ? <div className="breakdown-list">{categories.map((item, index) => <div className="breakdown-row" key={item.id}><span className="report-rank">{index + 1}</span><i style={{ background: item.color }} /><strong>{item.name}</strong><div><span style={{ width: `${item.pct}%`, background: item.color }} /></div><b>{new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 }).format(item.pct)}٪</b><em>{formatCompact(item.amount)}</em></div>)}</div> : <p className="report-empty">برای این ماه هزینه‌ای ثبت نشده است.</p>}</article><article className="report-card"><header><div><p className="eyebrow">DAILY ACTIVITY</p><h2>جریان روزانه</h2></div><span>{monthLabel(selected)}</span></header>{daily.length ? <div className="daily-chart">{daily.map((item) => { const max = Math.max(...daily.flatMap((day) => [day.income, day.expense]), 1); return <div className="daily-chart__day" key={item.day} title={`روز ${item.day}: درآمد ${format(item.income)}، هزینه ${format(item.expense)}`}><div><span className="income" style={{ height: `${item.income / max * 100}%` }} /><span className="expense" style={{ height: `${item.expense / max * 100}%` }} /></div><small>{item.day}</small></div>; })}</div> : <p className="report-empty">فعالیتی برای نمایش نیست.</p>}</article><article className="report-card"><header><div><p className="eyebrow">INCOME SOURCES</p><h2>منابع درآمد</h2></div></header>{incomeSources.length ? <div className="source-list">{incomeSources.map((item) => <div key={item.name}><span><i style={{ background: item.color }} />{item.name}</span><b>{formatCompact(item.amount)} {label}</b><small><u style={{ width: `${item.pct}%`, background: item.color }} />{new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 }).format(item.pct)}٪</small></div>)}</div> : <p className="report-empty">درآمدی برای این ماه ثبت نشده است.</p>}</article><article className="report-card"><header><div><p className="eyebrow">LARGEST EXPENSES</p><h2>بزرگ‌ترین خرج‌ها</h2></div></header>{biggest.length ? <div className="largest-list">{biggest.map((item, index) => <div key={item.id}><span>{index + 1}</span><section><strong>{item.note || item.categories[0]?.name || "هزینه"}</strong><small>{formatDate(item.occurred_on)} · {item.categories[0]?.name ?? "بدون دسته"}</small></section><b>{formatCompact(item.amount)} {label}</b></div>)}</div> : <p className="report-empty">خرجی برای این ماه ثبت نشده است.</p>}</article></section><section className="report-card report-trend"><header><div><p className="eyebrow">12-MONTH TREND</p><h2>روند درآمد و هزینه</h2></div><span>۱۲ ماه اخیر</span></header><div className="trend-chart">{trend.map((item) => <div key={item.key} title={`${monthLabel(item.key)} · درآمد ${format(item.income)} · هزینه ${format(item.expense)}`}><div><i className="income" style={{ height: `${item.income / trendMax * 100}%` }} /><i className="expense" style={{ height: `${item.expense / trendMax * 100}%` }} /></div><small>{monthLabel(item.key).split(" ")[0]}</small></div>)}</div></section>{budgets.length > 0 && <section className="report-card budget-report"><header><div><p className="eyebrow">BUDGET TRACKER</p><h2>پیگیری بودجه‌ها</h2></div></header><div>{budgets.map((budget) => { const spent = categories.find((item) => item.id === budget.category_id)?.amount ?? 0; const used = budget.monthly_limit ? spent / budget.monthly_limit * 100 : 0; return <article key={budget.category_id}><span><i style={{ background: budget.categories[0]?.color ?? "#6b7280" }} />{budget.categories[0]?.name ?? "دسته"}</span><b>{format(spent)} از {format(budget.monthly_limit)} {label}</b><div><u className={used > 100 ? "over" : ""} style={{ width: `${Math.min(used, 100)}%` }} /></div><small>{used > 100 ? `${format(spent - budget.monthly_limit)} بیشتر از سقف` : `${format(budget.monthly_limit - spent)} باقی‌مانده`}</small></article>; })}</div></section>}</div>;
+  const { data, error, reload } = useQuery(loadLedger); const { ready, calendar } = useCurrency();
+  return data && ready ? <Reports key={calendar} ledger={data} /> : <><PageHeader title="گزارش‌ها" /><Loading error={error} retry={reload} /></>;
+}
+
+function change(value: number, before: number) {
+  if (!before) return "ماه قبل داده‌ای نبود";
+  const delta = (value - before) / before * 100;
+  return Math.abs(delta) < 0.05 ? "بدون تغییر نسبت به ماه قبل" : `${percent.format(Math.abs(delta))}٪ ${delta > 0 ? "بیشتر" : "کمتر"} از ماه قبل`;
+}
+
+function Reports({ ledger }: { ledger: Ledger }) {
+  const { calendar, formatDate } = useCurrency(); const thisMonth = monthKey(today(), calendar); const [selected, setSelected] = useState(thisMonth);
+  const months = useMemo(() => { const groups = new Map<string, Transaction[]>(); for (const row of ledger.transactions) { const key = monthKey(row.occurred_on, calendar); const list = groups.get(key); if (list) list.push(row); else groups.set(key, [row]); } return groups; }, [ledger.transactions, calendar]);
+  const rows = months.get(selected) ?? []; const sums = totals(rows); const before = totals(months.get(shiftMonth(selected, -1)) ?? []);
+  // Twelve consecutive months ending now, or ending at the selection once it moves further back.
+  const end = selected < shiftMonth(thisMonth, -11) ? selected : selected > thisMonth ? selected : thisMonth;
+  const trend = Array.from({ length: 12 }, (_, index) => { const key = shiftMonth(end, index - 11); return { key, label: monthName(key, calendar), title: monthLabel(key, calendar), ...totals(months.get(key) ?? []) }; });
+  const daily = Array.from({ length: daysInMonth(selected, calendar) }, (_, index) => ({ key: String(index + 1), label: index % 5 === 0 ? digits.format(index + 1) : "", title: `${digits.format(index + 1)} ${monthName(selected, calendar)}`, income: 0, expense: 0 }));
+  for (const row of rows) if (row.transaction_type !== "transfer") daily[dateParts(row.occurred_on, calendar).d - 1][row.transaction_type] += Number(row.amount);
+  const accounts = byId(ledger.accounts); const categories = byId(ledger.categories);
+  const biggest = rows.filter((row) => row.transaction_type === "expense").sort((a, b) => Number(b.amount) - Number(a.amount)).slice(0, 5);
+  const latest = [thisMonth, ...months.keys()].reduce((a, b) => a > b ? a : b);
+
+  function download() {
+    // A leading = + - @ would run as a formula in a spreadsheet.
+    const cell = (value: string) => `"${(/^[=+\-@\t]/.test(value) ? `'${value}` : value).replaceAll('"', '""')}"`;
+    const lines = [["تاریخ", "تاریخ میلادی", "نوع", "دسته", "حساب", "یادداشت", "مبلغ (ریال)"], ...rows.map((row) => [formatDate(row.occurred_on), row.occurred_on, TRANSACTION_TYPES[row.transaction_type], row.transaction_type === "transfer" ? "" : categories.get(row.category_id ?? "")?.name ?? NO_CATEGORY, accounts.get(row.account_id ?? "")?.name ?? "", row.note, String(row.amount)])];
+    const url = URL.createObjectURL(new Blob(["\ufeff" + lines.map((line) => line.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a"); link.href = url; link.download = `finely-${selected}.csv`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  return <>
+    <PageHeader title="گزارش‌ها" description="روند پولت را ماه‌به‌ماه ببین">
+      <div className="stepper"><button type="button" className="icon-button" aria-label="ماه قبل" onClick={() => setSelected(shiftMonth(selected, -1))}><Icon name="previous" /></button><strong aria-live="polite">{monthLabel(selected, calendar)}</strong><button type="button" className="icon-button" aria-label="ماه بعد" disabled={selected >= latest} onClick={() => setSelected(shiftMonth(selected, 1))}><Icon name="next" /></button></div>
+      <AppButton variant="soft" icon="download" disabled={!rows.length} onClick={download}>خروجی CSV</AppButton>
+    </PageHeader>
+    <div className="stats">
+      <Card><span>خالص ماه</span><strong className={sums.net < 0 ? "is-negative" : ""}><Money amount={sums.net} compact /></strong><small>درآمد منهای هزینه</small></Card>
+      <Card><span>درآمد</span><strong><Money amount={sums.income} compact /></strong><small>{change(sums.income, before.income)}</small></Card>
+      <Card><span>هزینه</span><strong><Money amount={sums.expense} compact /></strong><small>{change(sums.expense, before.expense)}</small></Card>
+      <Card><span>نرخ پس‌انداز</span><strong>{sums.income ? `${percent.format(sums.net / sums.income * 100)}٪` : "—"}</strong><small>از درآمد همین ماه</small></Card>
+    </div>
+    <Card title="روند ۱۲ ماه" aside={<small>برای دیدن هر ماه، روی ستونش بزن</small>}><FlowChart points={trend} selected={selected} onSelect={setSelected} caption="درآمد و هزینهٔ ۱۲ ماه" /></Card>
+    {!rows.length ? <Card><EmptyState icon="chart" title={`در ${monthLabel(selected, calendar)} چیزی ثبت نشده`} /></Card> : <>
+      <div className="columns"><Breakdown title="هزینه به تفکیک دسته" items={sumByCategory(rows, "expense", ledger.categories)} empty="این ماه هزینه‌ای ثبت نشده." /><Breakdown title="منابع درآمد" items={sumByCategory(rows, "income", ledger.categories)} empty="این ماه درآمدی ثبت نشده." /></div>
+      <Card title="جریان روزانه"><FlowChart points={daily} caption={`درآمد و هزینهٔ روزهای ${monthLabel(selected, calendar)}`} /></Card>
+      {biggest.length > 0 && <Card title="بزرگ‌ترین هزینه‌ها" className="card--list">{biggest.map((row) => { const text = describe(row, accounts, categories); return <TransactionRow key={row.id} row={row} {...text} detail={`${text.detail} · ${formatDate(row.occurred_on)}`} />; })}</Card>}
+    </>}
+  </>;
+}
+
+function Breakdown({ title, items, empty }: { title: string; items: ReturnType<typeof sumByCategory>; empty: string }) {
+  return <Card title={title}>{items.length ? <div className="meters">{items.map((item) => <div key={item.id}><span><strong><i className="dot" style={{ background: item.color }} />{item.name}</strong><small><Money amount={item.amount} compact /> · {percent.format(item.share)}٪</small></span><Progress value={item.share} color={item.color} /></div>)}</div> : <p className="hint">{empty}</p>}</Card>;
 }

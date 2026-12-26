@@ -1,17 +1,62 @@
 "use client";
-/* eslint-disable react-hooks/exhaustive-deps */
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
-import { AppButton, AppSelect } from "@/components/ui-controls";
+import { FormEvent, useState } from "react";
+import { CURRENCY_OPTIONS, toCurrencyCode, useCurrency, type Settings } from "@/components/currency-provider";
+import { Card, Loading, PageHeader } from "@/components/panel";
+import { AppButton, AppSelect, Field, Segmented } from "@/components/ui-controls";
 import { currentDeviceId } from "@/components/session-heartbeat";
+import { createClient } from "@/lib/supabase/client";
+import { must } from "@/lib/errors";
+import { currentUserId } from "@/lib/finance";
+import { useAction, useQuery } from "@/lib/hooks";
+import { applyTheme, type Theme } from "@/lib/theme";
+
+type Device = { device_id: string; device_label: string; last_seen_at: string };
+async function loadSettings() {
+  const db = createClient(); const id = await currentUserId();
+  const [settings, devices] = await Promise.all([db.from("user_settings").select("theme").eq("user_id", id).maybeSingle(), db.from("user_sessions").select("device_id,device_label,last_seen_at").order("last_seen_at", { ascending: false })]);
+  return { theme: (must(settings)?.theme ?? "system") as Theme, devices: (must(devices) ?? []) as Device[], thisDevice: currentDeviceId() };
+}
 
 export function SettingsForm() {
-  const s = useMemo(() => createClient(), []); const [currency, setCurrency] = useState("IRT"); const [calendar, setCalendar] = useState("jalali"); const [week, setWeek] = useState("6"); const [theme, setTheme] = useState("dark"); const [status, setStatus] = useState("در حال دریافت تنظیمات…"); const [saving, setSaving] = useState(false); const [sessions, setSessions] = useState<Array<{ device_id: string; device_label: string; last_seen_at: string }>>([]);
-  useEffect(() => { void (async () => { const { data: { user } } = await s.auth.getUser(); if (!user) { setStatus("ابتدا وارد شو."); return; } const [settings, devices] = await Promise.all([s.from("user_settings").select("currency_code,calendar_type,week_start_day,theme").eq("user_id", user.id).maybeSingle(), s.from("user_sessions").select("device_id,device_label,last_seen_at").order("last_seen_at", { ascending: false })]); if (settings.data) { setCurrency(settings.data.currency_code); setCalendar(settings.data.calendar_type); setWeek(String(settings.data.week_start_day)); setTheme(settings.data.theme); } setSessions(devices.data ?? []); setStatus(""); })(); }, []);
-  async function save(e: FormEvent) { e.preventDefault(); setSaving(true); const { data: { user } } = await s.auth.getUser(); if (!user) { setStatus("نشست منقضی شده است."); setSaving(false); return; } const result = await s.from("user_settings").upsert({ user_id: user.id, currency_code: currency, calendar_type: calendar, week_start_day: Number(week), theme }, { onConflict: "user_id" }); if (!result.error) window.dispatchEvent(new CustomEvent("finely:settings-updated", { detail: { currency, calendar, week: Number(week) } })); setStatus(result.error?.message || "تنظیمات ذخیره شد."); setSaving(false); }
-  async function signOutOtherDevices() { setSaving(true); const { error } = await s.auth.signOut({ scope: "others" }); if (error) { setStatus("خروج از دستگاه‌های دیگر ناموفق بود: " + error.message); setSaving(false); return; } const thisDevice = currentDeviceId(); const result = await s.from("user_sessions").delete().neq("device_id", thisDevice); if (result.error) setStatus("نشست‌ها خارج شدند، اما فهرست به‌روز نشد: " + result.error.message); else { setSessions((current) => current.filter((session) => session.device_id === thisDevice)); setStatus("همهٔ دستگاه‌های دیگر خارج شدند."); } setSaving(false); }
-  async function removeDevice(deviceId: string) { setSaving(true); const { data: { user } } = await s.auth.getUser(); if (!user) { setSaving(false); return; } const revoke = await s.from("revoked_device_sessions").upsert({ user_id: user.id, device_id: deviceId }, { onConflict: "user_id,device_id" }); const remove = revoke.error ? null : await s.from("user_sessions").delete().eq("device_id", deviceId); if (revoke.error || remove?.error) setStatus("حذف نشست ناموفق بود: " + (revoke.error ?? remove?.error)?.message); else { setSessions((current) => current.filter((session) => session.device_id !== deviceId)); setStatus("نشست انتخاب‌شده حذف شد."); } setSaving(false); }
-  const hasOtherDevices = sessions.some((session) => session.device_id !== currentDeviceId());
-  return <><form className="transaction-form panel-section" onSubmit={save}><label>واحد پول<AppSelect value={currency} onValueChange={setCurrency} options={[{value:"IRT",label:"تومان (IRT)"},{value:"IRR",label:"ریال (IRR)"},{value:"USD",label:"دلار (USD)"},{value:"EUR",label:"یورو (EUR)"}]} /></label><label>تقویم<AppSelect value={calendar} onValueChange={setCalendar} options={[{value:"jalali",label:"جلالی"},{value:"gregorian",label:"میلادی"}]} /></label><label>شروع هفته<AppSelect value={week} onValueChange={setWeek} options={[{value:"6",label:"شنبه"},{value:"0",label:"یکشنبه"},{value:"1",label:"دوشنبه"}]} /></label><label>تم<AppSelect value={theme} onValueChange={setTheme} options={[{value:"dark",label:"تیره"},{value:"light",label:"روشن"},{value:"system",label:"سیستم"}]} /></label><AppButton className="transaction-form__submit" disabled={saving}>{saving ? "در حال ذخیره…" : "ذخیره تنظیمات"}</AppButton>{status && <p className="form-message">{status}</p>}</form><section className="transaction-list panel-section"><div className="transaction-list__heading"><div><p className="eyebrow">ACTIVE DEVICES</p><span>نشست‌های فعال این حساب</span></div>{hasOtherDevices && <AppButton type="button" onClick={() => void signOutOtherDevices()} disabled={saving}>خروج از همهٔ دستگاه‌های دیگر</AppButton>}</div>{sessions.length ? sessions.map((session) => <article className="transaction-row" key={session.device_id}><div><strong>{session.device_label}{session.device_id === currentDeviceId() ? " · این دستگاه" : ""}</strong><span>آخرین فعالیت: {new Intl.DateTimeFormat("fa-IR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(session.last_seen_at))}</span></div>{session.device_id !== currentDeviceId() && <button className="text-button" type="button" disabled={saving} onClick={() => void removeDevice(session.device_id)}>حذف نشست</button>}</article>) : <p className="transaction-list__empty">هنوز دستگاه فعالی ثبت نشده است.</p>}</section></>;
+  const { data, error, reload } = useQuery(loadSettings); const { ready } = useCurrency();
+  return <><PageHeader title="تنظیمات" description="ظاهر، واحد پول، تقویم و دستگاه‌های متصل" />{data && ready ? <><Preferences initialTheme={data.theme} /><Devices devices={data.devices} thisDevice={data.thisDevice} reload={reload} /></> : <Loading error={error} retry={reload} />}</>;
 }
+
+function Preferences({ initialTheme }: { initialTheme: Theme }) {
+  const { code, calendar, week, update } = useCurrency(); const { busy, error, run } = useAction(); const [saved, setSaved] = useState(false);
+  const [draft, setDraft] = useState<Settings>({ code, calendar, week }); const [theme, setTheme] = useState<Theme>(initialTheme);
+  const change = (next: Partial<Settings>) => { setSaved(false); setDraft((old) => ({ ...old, ...next })); };
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void run(async () => {
+      must(await createClient().from("user_settings").upsert({ user_id: await currentUserId(), currency_code: draft.code, calendar_type: draft.calendar, week_start_day: draft.week, theme }, { onConflict: "user_id" }));
+      update(draft); applyTheme(theme); setSaved(true);
+    });
+  }
+  return <Card title="نمایش"><form className="form" onSubmit={submit}>
+    <div className="field field--wide"><span>تم</span><Segmented<Theme> label="تم" value={theme} onChange={(value) => { setTheme(value); setSaved(false); }} options={[["light", "روشن"], ["dark", "تیره"], ["system", "مثل سیستم"]]} /></div>
+    <Field label="واحد پول"><AppSelect value={draft.code} onValueChange={(value) => change({ code: toCurrencyCode(value) })} options={CURRENCY_OPTIONS} /></Field>
+    <Field label="تقویم"><AppSelect value={draft.calendar} onValueChange={(value) => change({ calendar: value === "gregorian" ? "gregorian" : "jalali" })} options={[{ value: "jalali", label: "شمسی" }, { value: "gregorian", label: "میلادی" }]} /></Field>
+    <Field label="شروع هفته"><AppSelect value={String(draft.week)} onValueChange={(value) => change({ week: Number(value) })} options={[{ value: "6", label: "شنبه" }, { value: "0", label: "یکشنبه" }, { value: "1", label: "دوشنبه" }]} /></Field>
+    {error && <p className="message is-error" role="alert">{error}</p>}{saved && <p className="message" role="status">تنظیمات ذخیره شد.</p>}
+    <footer className="form__footer"><AppButton disabled={busy}>{busy ? "در حال ذخیره…" : "ذخیره"}</AppButton></footer>
+  </form></Card>;
+}
+
+function Devices({ devices, thisDevice, reload }: { devices: Device[]; thisDevice: string; reload: () => void }) {
+  const { busy, error, run } = useAction(); const others = devices.some((item) => item.device_id !== thisDevice);
+  const remove = (id: string) => void run(async () => {
+    const db = createClient(); const user_id = await currentUserId();
+    // In the database this also ends that device's login session.
+    must(await db.from("revoked_device_sessions").upsert({ user_id, device_id: id }, { onConflict: "user_id,device_id", ignoreDuplicates: true }));
+    must(await db.from("user_sessions").delete().eq("device_id", id)); reload();
+  });
+  const removeOthers = () => void run(async () => { const db = createClient(); must({ data: null, ...await db.auth.signOut({ scope: "others" }) }); must(await db.from("user_sessions").delete().neq("device_id", thisDevice)); reload(); });
+  return <Card title="دستگاه‌های متصل" className="card--list" aside={others && <AppButton variant="ghost" disabled={busy} onClick={removeOthers}>خروج از بقیه</AppButton>}>
+    {error && <p className="message is-error" role="alert">{error}</p>}
+    {devices.map((item) => <div className="row" key={item.device_id}><span className="row__text"><strong>{item.device_label}</strong><small>{item.device_id === thisDevice ? "همین دستگاه" : `آخرین فعالیت: ${new Intl.DateTimeFormat("fa-IR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(item.last_seen_at))}`}</small></span>{item.device_id !== thisDevice && <DeviceButton disabled={busy} onClick={() => remove(item.device_id)} />}</div>)}
+    {!devices.length && <p className="hint">هنوز دستگاهی ثبت نشده است.</p>}
+  </Card>;
+}
+function DeviceButton(props: { disabled: boolean; onClick: () => void }) { return <AppButton variant="ghost" {...props}>خروج</AppButton>; }

@@ -3,7 +3,9 @@
 
 import { ChangeEvent, type CSSProperties, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { AppButton, AppInput } from "@/components/ui-controls";
+import { Card, Dialog } from "@/components/panel";
+import { AppButton, AppInput, Field } from "@/components/ui-controls";
+import { errorMessage } from "@/lib/errors";
 
 type Profile = { id: string; email: string; displayName: string; avatarUrl: string | null };
 type Editor = "name" | "password" | null;
@@ -34,17 +36,17 @@ export function ProfileForm() {
   async function saveName() {
     if (!profile || !name.trim()) return; setSaving(true);
     const displayName = name.trim(); const result = await supabase.from("profiles").upsert({ id: profile.id, display_name: displayName }, { onConflict: "id" }); const auth = await supabase.auth.updateUser({ data: { display_name: displayName } });
-    if (result.error || auth.error) setStatus(result.error?.message || auth.error?.message || "نام ذخیره نشد."); else { setProfile({ ...profile, displayName }); setEditor(null); setStatus("نام نمایشی ذخیره شد."); window.dispatchEvent(new CustomEvent("finely:profile-updated", { detail: { displayName } })); }
+    if (result.error || auth.error) setStatus(errorMessage(result.error ?? auth.error)); else { setProfile({ ...profile, displayName }); setEditor(null); setStatus("نام نمایشی ذخیره شد."); window.dispatchEvent(new CustomEvent("finely:profile-updated", { detail: { displayName } })); }
     setSaving(false);
   }
   async function savePassword() {
     if (!profile || !currentPassword) { setStatus("رمز عبور فعلی را وارد کن."); return; }
-    if (newPassword.length < 6) { setStatus("رمز جدید باید حداقل ۶ کاراکتر باشد."); return; }
+    if (newPassword.length < 8) { setStatus("رمز جدید باید حداقل ۸ کاراکتر باشد."); return; }
     if (newPassword !== passwordConfirmation) { setStatus("تکرار رمز جدید یکسان نیست."); return; }
     setSaving(true); const verification = await supabase.auth.signInWithPassword({ email: profile.email, password: currentPassword });
     if (verification.error) { setStatus("رمز عبور فعلی درست نیست."); setSaving(false); return; }
     const result = await supabase.auth.updateUser({ password: newPassword });
-    if (result.error) setStatus(result.error.message); else { setCurrentPassword(""); setNewPassword(""); setPasswordConfirmation(""); setEditor(null); setStatus("رمز عبور تغییر کرد."); } setSaving(false);
+    if (result.error) setStatus(errorMessage(result.error)); else { setCurrentPassword(""); setNewPassword(""); setPasswordConfirmation(""); setEditor(null); setStatus("رمز عبور تغییر کرد."); } setSaving(false);
   }
   function chooseAvatar(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]; event.target.value = "";
@@ -60,18 +62,38 @@ export function ProfileForm() {
     context.translate(canvas.width / 2 + pan.x * (canvas.width / 300), canvas.height / 2 + pan.y * (canvas.width / 300)); context.rotate(rotation * Math.PI / 180); context.drawImage(source, -width / 2, -height / 2, width, height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9)); if (!blob) { setSaving(false); setStatus("آماده‌سازی عکس ناموفق بود."); return; }
     const path = `${profile.id}/avatar-${Date.now()}.jpg`; const upload = await supabase.storage.from("finely-avatars").upload(path, blob, { contentType: "image/jpeg", upsert: true });
-    if (upload.error) { setStatus(upload.error.message); setSaving(false); return; }
+    if (upload.error) { setStatus(errorMessage(upload.error)); setSaving(false); return; }
     const auth = await supabase.auth.updateUser({ data: { avatar_path: path } }); const signed = await supabase.storage.from("finely-avatars").createSignedUrl(path, 3600); const avatarUrl = signed.data?.signedUrl ?? null;
-    if (auth.error) setStatus(auth.error.message); else { setProfile({ ...profile, avatarUrl }); setCandidate(null); setStatus("عکس پروفایل ذخیره شد."); window.dispatchEvent(new CustomEvent("finely:profile-updated", { detail: { displayName: profile.displayName, avatarUrl } })); }
+    if (auth.error) setStatus(errorMessage(auth.error)); else { setProfile({ ...profile, avatarUrl }); setCandidate(null); setStatus("عکس پروفایل ذخیره شد."); window.dispatchEvent(new CustomEvent("finely:profile-updated", { detail: { displayName: profile.displayName, avatarUrl } })); }
     setSaving(false);
   }
-  if (status === "loading") return <section className="panel-skeleton" aria-busy="true"><span className="panel-skeleton__line panel-skeleton__line--wide" /><span className="panel-skeleton__line" /><span className="panel-skeleton__line" /></section>;
-  if (!profile) return <p className="form-message">{status}</p>;
-  const inlineEditor = editor === "name" ? <div className="profile-inline-form"><label>نام نمایشی<AppInput value={name} onChange={(event) => setName(event.target.value)} /></label><AppButton type="button" disabled={saving} onClick={() => void saveName()}>ذخیره</AppButton></div> : editor === "password" ? <div className="profile-inline-form profile-password-form"><label>رمز عبور فعلی<AppInput dir="ltr" type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label><label>رمز عبور جدید<AppInput dir="ltr" type="password" autoComplete="new-password" minLength={6} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="حداقل ۶ کاراکتر" /></label><label>تکرار رمز عبور جدید<AppInput dir="ltr" type="password" autoComplete="new-password" minLength={6} value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} /></label><AppButton type="button" disabled={saving} onClick={() => void savePassword()}>تغییر رمز</AppButton></div> : null;
+  if (status === "loading") return <div className="card skeleton" aria-busy="true"><span /><span /><span /></div>;
+  if (!profile) return <p className="message is-error">{status}</p>;
   const cropBounds = (nextZoom = zoom) => { const baseWidth = sourceAspect >= 1 ? 300 * sourceAspect : 300; const baseHeight = sourceAspect >= 1 ? 300 : 300 / sourceAspect; return { x: Math.max(0, (baseWidth * nextZoom - 300) / 2), y: Math.max(0, (baseHeight * nextZoom - 300) / 2) }; };
   const clampPan = (next: { x: number; y: number }, nextZoom = zoom) => { const bounds = cropBounds(nextZoom); return { x: Math.max(-bounds.x, Math.min(bounds.x, next.x)), y: Math.max(-bounds.y, Math.min(bounds.y, next.y)) }; };
   const moveCrop = (event: PointerEvent<HTMLDivElement>) => { if (!dragStart.current) return; event.preventDefault(); setPan(clampPan({ x: dragStart.current.panX + event.clientX - dragStart.current.x, y: dragStart.current.panY + event.clientY - dragStart.current.y })); };
   const rotationCover = Math.abs(Math.cos(rotation * Math.PI / 180)) + Math.abs(Math.sin(rotation * Math.PI / 180));
   const changeZoom = (delta: number) => { const value = Math.max(1, Math.min(3, Number((zoom + delta).toFixed(2)))); setZoom(value); setPan((current) => clampPan(current, value)); };
-  return <div className="profile-shell"><section className="profile-card"><div className="profile-card__head"><div><h2>هویت</h2><p>اطلاعاتی که در Finely نمایش داده می‌شود.</p></div></div><div className="profile-card__body"><div className="profile-identity"><div className="profile-avatar profile-avatar--large">{profile.avatarUrl ? <img src={profile.avatarUrl} alt="عکس پروفایل" /> : initials(profile.displayName)}</div><div><strong>{profile.displayName}</strong><p>آواتار مربع با گوشه‌های نرم</p></div><button className="profile-row__action" type="button" onClick={() => filePicker.current?.click()}>تغییر عکس</button><input ref={filePicker} hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseAvatar} /></div><div className="profile-row"><span className="profile-row__label">نام نمایشی</span><strong className="profile-row__value">{profile.displayName}</strong><button className="profile-row__action" type="button" onClick={() => beginEditor("name")}>ویرایش</button></div>{editor === "name" && inlineEditor}</div></section><section className="profile-card"><div className="profile-card__head"><div><h2>ورود و امنیت</h2><p>روش‌های ورود به حسابت را مدیریت کن.</p></div></div><div className="profile-card__body"><div className="profile-row"><span className="profile-row__label">ایمیل</span><strong className="profile-row__value" dir="ltr">{profile.email}</strong></div><div className="profile-row"><span className="profile-row__label">رمز عبور</span><strong className="profile-row__value">••••••••</strong><button className="profile-row__action" type="button" onClick={() => beginEditor("password")}>تغییر رمز</button></div>{editor === "password" && inlineEditor}</div></section>{status && <p className="form-message">{status}</p>}{candidate && <div className="profile-modal" role="dialog" aria-modal="true" aria-label="ویرایش عکس پروفایل"><div className="profile-modal__panel"><header className="avatar-editor__head"><div><h2>ویرایش عکس</h2><p>برای جابه‌جایی، خود عکس را بکش.</p></div><button type="button" className="profile-modal__cancel" onClick={() => setCandidate(null)} aria-label="بستن">×</button></header><div className="avatar-crop" onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); dragStart.current = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y }; }} onPointerMove={moveCrop} onPointerUp={() => { dragStart.current = null; }} onPointerCancel={() => { dragStart.current = null; }} style={{ "--crop-scale": zoom, "--crop-rotate": `${rotation}deg`, "--crop-x": `${pan.x}px`, "--crop-y": `${pan.y}px`, "--crop-rotation-cover": rotationCover } as CSSProperties}><img draggable={false} src={candidate} alt="پیش‌نمایش عکس پروفایل" /></div><div className="avatar-editor-toolbar"><div><button type="button" aria-label="کوچک‌نمایی" onClick={() => changeZoom(-0.15)} disabled={zoom <= 1}>−</button><span>بزرگ‌نمایی</span><button type="button" aria-label="بزرگ‌نمایی" onClick={() => changeZoom(0.15)} disabled={zoom >= 3}>+</button></div><button type="button" onClick={() => setRotation((current) => (current + 90) % 360)}>↻ چرخش</button></div><div className="profile-modal__actions"><button className="profile-modal__cancel" type="button" onClick={() => setCandidate(null)}>انصراف</button><AppButton type="button" disabled={saving} onClick={() => void saveAvatar()}>{saving ? "در حال ذخیره…" : "استفاده از این عکس"}</AppButton></div></div></div>}</div>;
+  return <>
+    <Card title="هویت">
+      <div className="profile__identity"><span className="avatar avatar--large">{profile.avatarUrl ? <img src={profile.avatarUrl} alt="عکس پروفایل" /> : initials(profile.displayName)}</span><div><strong>{profile.displayName}</strong><small dir="ltr">{profile.email}</small></div><AppButton type="button" variant="soft" onClick={() => filePicker.current?.click()}>تغییر عکس</AppButton><input ref={filePicker} hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseAvatar} /></div>
+      <div className="profile__row"><span>نام نمایشی</span><strong>{profile.displayName}</strong><AppButton type="button" variant="ghost" onClick={() => beginEditor("name")}>ویرایش</AppButton></div>
+      <div className="profile__row"><span>رمز عبور</span><strong>••••••••</strong><AppButton type="button" variant="ghost" onClick={() => beginEditor("password")}>تغییر</AppButton></div>
+      {status && !editor && <p className="message" role="status">{status}</p>}
+    </Card>
+    {editor && <Dialog key={editor} title={editor === "name" ? "ویرایش نام" : "تغییر رمز عبور"} onClose={() => { setEditor(null); setStatus(""); }}><form className="form" onSubmit={(event) => { event.preventDefault(); void (editor === "name" ? saveName() : savePassword()); }}>
+      {editor === "name" ? <Field label="نام نمایشی" wide><AppInput value={name} maxLength={80} required onChange={(event) => setName(event.target.value)} /></Field> : <>
+        <Field label="رمز فعلی" wide><AppInput dir="ltr" type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></Field>
+        <Field label="رمز جدید"><AppInput dir="ltr" type="password" autoComplete="new-password" minLength={8} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></Field>
+        <Field label="تکرار رمز جدید"><AppInput dir="ltr" type="password" autoComplete="new-password" minLength={8} required value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} /></Field></>}
+      {status && <p className="message is-error" role="alert">{status}</p>}
+      <footer className="form__footer"><AppButton disabled={saving}>{saving ? "در حال ذخیره…" : "ذخیره"}</AppButton></footer>
+    </form></Dialog>}
+    {candidate && <Dialog title="ویرایش عکس" onClose={() => setCandidate(null)}>
+      <p className="hint">برای جابه‌جایی، خود عکس را بکش.</p>
+      <div className="avatar-crop" onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); dragStart.current = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y }; }} onPointerMove={moveCrop} onPointerUp={() => { dragStart.current = null; }} onPointerCancel={() => { dragStart.current = null; }} style={{ "--crop-scale": zoom, "--crop-rotate": `${rotation}deg`, "--crop-x": `${pan.x}px`, "--crop-y": `${pan.y}px`, "--crop-rotation-cover": rotationCover } as CSSProperties}><img draggable={false} src={candidate} alt="پیش‌نمایش عکس پروفایل" /></div>
+      <div className="avatar-tools"><AppButton type="button" variant="ghost" aria-label="کوچک‌نمایی" onClick={() => changeZoom(-0.15)} disabled={zoom <= 1}>−</AppButton><AppButton type="button" variant="ghost" aria-label="بزرگ‌نمایی" onClick={() => changeZoom(0.15)} disabled={zoom >= 3}>+</AppButton><AppButton type="button" variant="ghost" onClick={() => setRotation((current) => (current + 90) % 360)}>چرخش</AppButton></div>
+      <footer className="form__footer"><AppButton type="button" variant="ghost" onClick={() => setCandidate(null)}>انصراف</AppButton><AppButton type="button" disabled={saving} onClick={() => void saveAvatar()}>{saving ? "در حال ذخیره…" : "استفاده از این عکس"}</AppButton></footer>
+    </Dialog>}
+  </>;
 }
