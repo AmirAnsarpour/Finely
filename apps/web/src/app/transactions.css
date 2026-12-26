@@ -1,0 +1,17 @@
+.transactions-workspace { display:grid; gap:18px; }
+.transaction-composer { background:var(--paper); border:1px solid var(--line); padding:clamp(18px,2.4vw,30px); }
+.transaction-composer__header { align-items:flex-start; display:flex; gap:20px; justify-content:space-between; margin-bottom:28px; }
+.transaction-composer__header h2 { font-size:clamp(22px,2.2vw,30px); letter-spacing:-.04em; margin:4px 0 0; }
+.transaction-composer__types { display:flex; flex-wrap:wrap; }
+.transaction-composer__types button { background:transparent; border:1px solid var(--line); color:var(--muted); cursor:pointer; font:inherit; margin-left:-1px; padding:9px 14px; }
+.transaction-composer__types button.is-active { background:var(--ink); border-color:var(--ink); color:var(--paper); position:relative; z-index:1; }
+.transaction-composer__fields { align-items:end; display:grid; gap:16px; grid-template-columns:1.25fr repeat(3,minmax(0,1fr)); }
+.transaction-composer label { color:var(--muted); display:flex; flex-direction:column; font-size:12px; font-weight:650; gap:7px; }
+.transaction-composer__amount .app-input { font-size:21px; font-variant-numeric:tabular-nums; font-weight:700; }
+.transaction-composer__note { grid-column:span 3; }
+.transaction-composer__footer { align-items:center; border-top:1px solid var(--line); display:flex; gap:16px; justify-content:space-between; margin-top:22px; padding-top:16px; }
+.transaction-composer__hint { color:var(--muted); font-size:12px; margin:0; }
+.transactions-ledger { background:var(--paper); border:1px solid var(--line); }
+.transactions-ledger .transaction-row { min-height:66px; }
+@media (max-width:900px) { .transaction-composer__fields { grid-template-columns:repeat(2,minmax(0,1fr)); }.transaction-composer__note { grid-column:span 2; } }
+@media (max-width:620px) { .transaction-composer__header { align-items:stretch; flex-direction:column; }.transaction-composer__types button { flex:1; }.transaction-composer__fields { grid-template-columns:1fr; }.transaction-composer__note { grid-column:auto; }.transaction-composer__footer { align-items:stretch; flex-direction:column; }.transaction-composer__footer .app-button { width:100%; } }

@@ -1,0 +1,41 @@
+.app-color-picker__field {
+  aspect-ratio: 3 / 2;
+  border: 1px solid var(--ink);
+  cursor: crosshair;
+  position: relative;
+  touch-action: none;
+  width: 100%;
+}
+
+.app-color-picker__field span,
+.app-color-picker__hue span {
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--ink);
+  height: 16px;
+  pointer-events: none;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 16px;
+}
+
+.app-color-picker__field span { top: 0; }
+
+.app-color-picker__hue {
+  background: linear-gradient(90deg, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);
+  border: 1px solid var(--ink);
+  cursor: ew-resize;
+  height: 18px;
+  position: relative;
+  touch-action: none;
+  width: 100%;
+}
+
+.app-color-picker__hue span { top: 50%; }
+
+.app-color-picker__footer > span {
+  border: 1px solid var(--ink);
+  display: block;
+  height: 30px;
+  width: 30px;
+}

@@ -1,0 +1,3 @@
+.app-page-transition { animation:finely-page-in 100ms ease-out both; }
+@keyframes finely-page-in { from { opacity:.88; } to { opacity:1; } }
+@media (prefers-reduced-motion:reduce) { .app-page-transition { animation:none; } }
