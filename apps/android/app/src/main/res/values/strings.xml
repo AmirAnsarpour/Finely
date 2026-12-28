@@ -1,0 +1,13 @@
+<resources>
+    <string name="add">ثبت تراکنش</string>
+    <string name="channel">پیامک بانک</string>
+    <string name="arrived">پیامک بانک رسید</string>
+    <string name="arrived_text">مبلغش آماده است. ببین و تأیید کن.</string>
+    <string name="cut">پیامک‌های بانک دیگر نمی‌رسند</string>
+    <string name="cut_text">اتصال این گوشی قطع شده. از تنظیمات Finely دوباره وصلش کن.</string>
+    <string name="offline">Finely باز نشد</string>
+    <string name="offline_text">برای بار اول به اینترنت نیاز داری. وصل که شدی دوباره بزن.</string>
+    <string name="again">تلاش دوباره</string>
+    <string name="unlock">باز کردن Finely</string>
+    <string name="use_pin">با رمز</string>
+</resources>

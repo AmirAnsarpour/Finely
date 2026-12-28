@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/icons";
+import { usePopover } from "@/lib/hooks";
 
 /** Persian and Arabic keyboards both type non-ASCII digits. */
 export const toLatinDigits = (input: string) => input.replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x6f0)).replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x660));
@@ -27,11 +28,32 @@ export function AppButton({ variant = "primary", icon, className = "", children,
 }
 
 export type SelectOption = { value: string; label: string };
-export function AppSelect({ value, onValueChange, options, placeholder = "انتخاب کن", ...props }: { value: string; onValueChange: (value: string) => void; options: SelectOption[]; placeholder?: string; name?: string; disabled?: boolean; required?: boolean; "aria-label"?: string }) {
-  return <span className="select"><select {...props} className="input" value={value} onChange={(event) => onValueChange(event.target.value)}>
-    {!options.some((option) => option.value === value) && <option value="" disabled>{placeholder}</option>}
-    {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-  </select><Icon name="chevron" size={16} /></span>;
+/** Our own list instead of the system menu, so it looks the same in every theme and browser. Focus stays on the button; the list is a popover, so no dialog or card can cut it off. */
+export function AppSelect({ value, onValueChange, options, placeholder = "انتخاب کن", name, disabled, "aria-label": ariaLabel }: { value: string; onValueChange: (value: string) => void; options: SelectOption[]; placeholder?: string; name?: string; disabled?: boolean; "aria-label"?: string }) {
+  const id = useId(); const button = useRef<HTMLButtonElement>(null); const list = useRef<HTMLDivElement>(null); const typed = useRef({ text: "", at: 0 });
+  const [open, setOpen] = useState(false); const chosen = options.findIndex((option) => option.value === value); const [active, setActive] = useState(0);
+  const show = () => { setActive(Math.max(0, chosen)); setOpen(true); };
+  const pick = (index: number) => { setOpen(false); if (options[index] && options[index].value !== value) onValueChange(options[index].value); };
+
+  usePopover(open, button, list, () => setOpen(false), true);
+  useLayoutEffect(() => { if (open) list.current?.children[active]?.scrollIntoView({ block: "nearest" }); }, [open, active]);
+
+  function press(event: KeyboardEvent) {
+    const { key } = event; if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    const last = options.length - 1; const move = { ArrowDown: Math.min(last, active + 1), ArrowUp: Math.max(0, active - 1), Home: 0, End: last }[key];
+    if (move !== undefined) { event.preventDefault(); if (open) setActive(move); else show(); }
+    else if (key === "Enter" || (key === " " && event.timeStamp - typed.current.at > 700)) { event.preventDefault(); if (open) pick(active); else show(); }
+    else if (key.length === 1) {
+      event.preventDefault(); typed.current = { text: event.timeStamp - typed.current.at > 700 ? key : typed.current.text + key, at: event.timeStamp };
+      const found = options.findIndex((option) => option.label.toLocaleLowerCase("fa").startsWith(typed.current.text.toLocaleLowerCase("fa"))); if (!open) show(); if (found >= 0) setActive(found);
+    }
+  }
+  return <span className="select">
+    <button ref={button} type="button" role="combobox" className="input" disabled={disabled} aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open ? `${id}-${active}` : undefined} onKeyDown={press} onBlur={() => setOpen(false)} onClick={(event) => { event.currentTarget.focus(); if (open) setOpen(false); else show(); }}><span className={chosen < 0 ? "is-muted" : undefined}>{options[chosen]?.label ?? placeholder}</span><Icon name="chevron" size={16} /></button>
+    {name && <input type="hidden" name={name} value={value} />}
+    {/* Preventing the default keeps focus on the button, and stops a surrounding label from pressing it again. */}
+    {open && <div ref={list} id={id} popover="manual" role="listbox" className="select__list" onMouseDown={(event) => event.preventDefault()} onClick={(event) => event.preventDefault()}>{options.map((option, index) => <div key={option.value} id={`${id}-${index}`} role="option" aria-selected={index === chosen} className={index === active ? "is-active" : undefined} onPointerMove={() => setActive(index)} onClick={() => pick(index)}><span>{option.label}</span>{index === chosen && <Icon name="check" size={16} />}</div>)}</div>}
+  </span>;
 }
 
 export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (value: T) => void; options: readonly (readonly [T, string])[]; label: string }) {
@@ -46,12 +68,27 @@ export function AppColorPicker({ value, onValueChange }: { value: string; onValu
   </div>;
 }
 
+export function AppIconPicker({ value, onValueChange, options, color }: { value: IconName; onValueChange: (value: IconName) => void; options: IconName[]; color: string }) {
+  return <div className="icon-grid" role="group" aria-label="آیکون" style={{ "--badge": color } as React.CSSProperties}>{options.map((name) => <button key={name} type="button" aria-label={`آیکون ${name}`} aria-pressed={name === value} onClick={() => onValueChange(name)}><Icon name={name} size={19} /></button>)}</div>;
+}
+
+/** Free tags: Enter or a comma adds one, and tags used before are offered. */
+export function TagInput({ value, onChange, known }: { value: string[]; onChange: (tags: string[]) => void; known: string[] }) {
+  const [draft, setDraft] = useState(""); const list = useId();
+  const add = (text: string) => { const names = text.split(/[,،]/).map((item) => item.trim().replace(/^#/, "").slice(0, 40)).filter(Boolean); if (names.length) onChange([...new Set([...value, ...names])].slice(0, 20)); setDraft(""); };
+  return <div className="tag-input">
+    {value.map((tag) => <button type="button" className="chip" key={tag} aria-label={`برداشتن برچسب ${tag}`} onClick={() => onChange(value.filter((item) => item !== tag))}>{tag}<Icon name="close" size={12} /></button>)}
+    <input aria-label="برچسب‌ها" list={list} value={draft} placeholder={value.length ? "" : "مثلاً سفر، کار"} onChange={(event) => { const text = event.target.value; if (/[,،]/.test(text)) add(text); else setDraft(text); }} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === "Enter" && draft.trim()) { event.preventDefault(); add(draft); } else if (event.key === "Backspace" && !draft && value.length) onChange(value.slice(0, -1)); }} onBlur={() => add(draft)} />
+    <datalist id={list}>{known.filter((tag) => !value.includes(tag)).map((tag) => <option key={tag} value={tag} />)}</datalist>
+  </div>;
+}
+
 export function Field({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
   return <label className={`field${wide ? " field--wide" : ""}`}><span>{label}</span>{children}</label>;
 }
 
 /** Asks once more in place, instead of a browser confirm box. */
-export function DeleteButton({ onDelete, disabled, label = "حذف", confirmLabel = "مطمئنی؟ حذف کن" }: { onDelete: () => void; disabled?: boolean; label?: string; confirmLabel?: string }) {
+export function DeleteButton({ onDelete, disabled, label = "حذف", confirmLabel = "مطمئنی؟ حذف کن", undoable }: { /** The deletion can be taken back, so nothing is asked. */ undoable?: boolean; onDelete: () => void; disabled?: boolean; label?: string; confirmLabel?: string }) {
   const [armed, setArmed] = useState(false);
-  return <AppButton type="button" variant={armed ? "danger" : "ghost"} className="button--delete" disabled={disabled} onBlur={() => setArmed(false)} onClick={() => { if (armed) onDelete(); else setArmed(true); }}>{armed ? confirmLabel : label}</AppButton>;
+  return <AppButton type="button" variant={armed ? "danger" : "ghost"} className="button--delete" disabled={disabled} onBlur={() => setArmed(false)} onClick={() => { if (armed || undoable) onDelete(); else setArmed(true); }}>{armed ? confirmLabel : label}</AppButton>;
 }

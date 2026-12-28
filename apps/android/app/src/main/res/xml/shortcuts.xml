@@ -1,0 +1,5 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="add" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/add">
+        <intent android:action="ir.finely.app.ADD" android:targetPackage="ir.finely.app" android:targetClass="ir.finely.app.MainActivity" />
+    </shortcut>
+</shortcuts>

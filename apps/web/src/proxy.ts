@@ -18,12 +18,14 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  const { data: claims } = await supabase.auth.getClaims();
+  const { data: claims, error } = await supabase.auth.getClaims();
+  // While the login service is out of reach nobody can be checked, and nobody is sent away: the page shows what this device kept, and the data stays closed.
+  if (error?.name === "AuthRetryableFetchError") return response;
   if (!claims && (request.nextUrl.pathname.startsWith("/app") || request.nextUrl.pathname.startsWith("/onboarding"))) {
     const redirect = request.nextUrl.clone();
     redirect.pathname = "/login";
     redirect.search = "";
-    redirect.searchParams.set("next", request.nextUrl.pathname);
+    redirect.searchParams.set("next", request.nextUrl.pathname + request.nextUrl.search);
     return NextResponse.redirect(redirect);
   }
   return response;

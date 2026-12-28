@@ -1,0 +1,2 @@
+/* Kept apart from globals.css: the Tailwind loader caches the file it is in, and `next dev` then keeps serving our previous styles after an edit. */
+@import "tailwindcss";

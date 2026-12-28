@@ -17,6 +17,10 @@ Your data is plain JSON files on your own machine. Nothing leaves your device.
 
 </div>
 
+> **The desktop app is being retired.** Finely is moving to a web app, which lives in [`apps/web`](apps/web). No new desktop versions are planned, and its code will leave this repository after a trial period. Everything below describes the desktop app. To move your data, export a ZIP backup from the desktop settings and import it in the web app's settings.
+
+> **Working on the web app?** See [`apps/web/README.md`](apps/web/README.md) for setup, tests and reminders. The small Android app around it is in [`apps/android`](apps/android/README.md).
+
 ---
 
 ## What is Finely?

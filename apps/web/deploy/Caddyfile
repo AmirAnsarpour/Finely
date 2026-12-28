@@ -1,0 +1,25 @@
+{
+	servers {
+		trusted_proxies static {$TRUSTED_PROXIES}
+		trusted_proxies_strict
+	}
+}
+
+{$GATEWAY_ADDRESS} {
+	encode zstd gzip
+	header -Server
+	# Limits count per visitor. These say who that is, whatever the visitor wrote there.
+	request_header X-Real-IP {client_ip}
+	handle_path /auth/v1/* {
+		# Only the site itself, which knows the secret key, may speak for somebody else.
+		@visitor not header apikey {$SERVICE_KEY}
+		request_header @visitor Sb-Forwarded-For {client_ip}
+		reverse_proxy auth:9999
+	}
+	handle_path /rest/v1/* {
+		reverse_proxy rest:3000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

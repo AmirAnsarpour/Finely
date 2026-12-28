@@ -1,0 +1,183 @@
+import { browser, sql, ok, done, sl, base } from "../lib.mjs";
+const A = await browser("a", 9381);
+// auth
+await A.go("/app/reports");
+ok("guard redirects with next", (await A.ev("return location.pathname+location.search")) === "/login?next=%2Fapp%2Freports");
+await A.login("typo@x.io", "wrongpass1");
+ok("wrong login creates no user", sql("select count(*) from auth.users") === "0");
+ok("login error shown", (await A.text()).includes("ایمیل یا رمز عبور درست نیست"));
+await A.go("/signup");
+await A.ev("document.querySelector('[name=email]').value='u@x.io';document.querySelector('[name=password]').value='password1';document.querySelector('form').requestSubmit()");
+await A.until("location.pathname==='/onboarding'");
+await A.fill("چه صدایت", "کاربر");
+await A.click("شروع کن");
+await A.until("location.pathname==='/app/reports'");
+ok("signing up ends at the page first asked for", true);
+await A.go("/app");
+await A.until("document.querySelector('.hero-card')");
+ok("seeded", sql("select (select count(*) from finely.accounts)||'/'||(select count(*) from finely.categories)") === "2/12");
+// first expense from overview
+await A.click("ثبت تراکنش");
+await A.fill("مبلغ", "۴۵۰۰۰۰");
+await A.fill("یادداشت", "خرید هفتگی");
+await A.click("ثبت تراکنش");
+await A.closed();
+ok("expense stored as rial", sql("select amount||'/'||transaction_type from finely.transactions") === "4500000/expense");
+// type switch replaces category
+await A.go("/app/transactions");
+await A.click("ثبت تراکنش");
+await A.fill("مبلغ", "38400000");
+await A.click("درآمد");
+await A.click("ثبت تراکنش");
+await A.closed();
+ok("income gets income category", sql("select c.category_type from finely.transactions t join finely.categories c on c.id=t.category_id where t.transaction_type='income'") === "income");
+// transfer without note
+await A.click("ثبت تراکنش");
+await A.click("انتقال");
+await A.fill("مبلغ", "1000000");
+await A.click("ثبت تراکنش");
+await A.closed();
+await A.until("document.body.innerText.includes('←')");
+ok("transfer without note renders", (await A.text()).includes("کارت بانکی ← نقدی"));
+// edit then cancel leaves the new form clean
+await A.click("خرید هفتگی");
+await A.until("document.querySelector('dialog[open] .input--hero').value==='۴۵۰٬۰۰۰'");
+await A.ev("document.querySelector('dialog[open] [aria-label=بستن]').click()");
+await A.closed();
+await A.click("ثبت تراکنش");
+ok("new form is empty after cancelled edit", (await A.ev("return document.querySelector('dialog[open] .input--hero').value")) === "");
+await A.ev("document.querySelector('dialog[open] [aria-label=بستن]').click()");
+await A.closed();
+// accounts: opening + debt + balances
+await A.go("/app/accounts");
+await A.click("کارت بانکی");
+await A.fill("ماندهٔ اولیه", "5000000");
+await A.click("ذخیره");
+await A.closed();
+await A.until("document.querySelector('.hero-card').innerText.includes('۴۲٬۹۵۰٬۰۰۰')", "total with opening balance");
+ok("account balance", (await A.text()).includes("۴۱٬۹۵۰٬۰۰۰"), await A.text());
+await A.click("حساب تازه");
+await A.fill("نام", "کارت اعتباری");
+await A.fill("ماندهٔ اولیه", "2000000");
+await A.ev("document.querySelector('dialog[open] [type=checkbox]').click()");
+await A.click("ذخیره");
+await A.closed();
+await A.until("document.querySelector('.hero-card').innerText.includes('۴۰٬۹۵۰٬۰۰۰')", "debt lowers total");
+ok("negative opening", true);
+// category delete + recreate
+await A.go("/app/categories");
+await A.click("تفریح");
+await A.click("حذف دسته");
+await A.closed();
+await A.until("!document.querySelector('.content').innerText.includes('تفریح')");
+await A.click("دستهٔ تازه");
+await A.fill("نام", "تفریح");
+await A.click("ذخیره");
+await A.closed();
+await A.until("document.querySelector('.content').innerText.includes('تفریح')");
+ok("archived category can be recreated", sql("select count(*) from finely.categories") === "12");
+// budget
+await A.go("/app/budgets");
+await A.click("بودجهٔ تازه");
+await A.fill("دسته", "خوراک");
+await A.fill("سقف", "400000");
+await A.click("ذخیره");
+await A.closed();
+await A.until("document.querySelector('.tile')");
+ok("budget shows overspend", (await A.text()).includes("۵۰٬۰۰۰ تومان بیشتر از سقف"), await A.text());
+// installments
+await A.go("/app/installments");
+await A.click("قسط تازه");
+await A.fill("نام", "وام خودرو");
+await A.fill("مبلغ هر قسط", "6000000");
+await A.click("ذخیره");
+await A.closed();
+await A.until("document.querySelector('.tile')");
+let t = await A.text();
+ok("new loan is not finished", t.includes("قسط ۱:") && t.includes("۰ از ۱۲") && !t.includes("همهٔ قسط‌ها پرداخت شده"), t);
+await A.click("پرداخت شد");
+await A.click("پرداخت شد");
+await A.closed();
+await A.until("document.body.innerText.includes('قسط ۲:')");
+ok("paying moves to next", sql("select installment_number||'/'||(paid_on is not null) from finely.installment_payments") === "1/true");
+ok("paying takes the money from the account", sql("select amount||'/'||tags[1] from finely.transactions where note like 'قسط%'") === "60000000/قسط");
+await A.click("ویرایش");
+await A.click("لغو پرداخت");
+await A.closed();
+await A.until("document.body.innerText.includes('قسط ۱:')");
+ok("payment can be undone, and the money is back", sql("select count(*) from finely.transactions where note like 'قسط%'") === "0");
+// goals
+await A.go("/app/goals");
+await A.click("هدف تازه");
+await A.fill("نام هدف", "سفر");
+await A.fill("مبلغ هدف", "50000000");
+await A.click("ذخیره");
+await A.closed();
+await A.click("واریز");
+await A.fill("مبلغ", "12000000");
+await A.click("ثبت واریز");
+await A.closed();
+await A.until("document.body.innerText.includes('۲۴٪')");
+ok("goal contribution", true);
+// investments
+await A.go("/app/investments");
+await A.click("خرید یا فروش");
+await A.fill("مقدار", "2.5");
+await A.fill("کل مبلغ", "100000000");
+await A.click("ثبت خرید");
+await A.closed();
+await A.until("document.querySelector('.row--button')");
+await A.click("خرید یا فروش");
+await A.click("فروش");
+await A.fill("مقدار", "3");
+await A.fill("کل مبلغ", "1");
+await A.click("ثبت فروش");
+ok("overselling refused", (await A.until("document.querySelector('dialog[open] .is-error')?.innerText")).includes("بیشتر از موجودی"));
+await A.ev("document.querySelector('dialog[open] [aria-label=بستن]').click()");
+await A.until("document.body.innerText.includes('سود')&&!document.body.innerText.includes('در حال دریافت')");
+console.log("   ", (await A.text()).slice(80, 330));
+// settings: theme + currency
+await A.go("/app/settings");
+await A.click("تیره");
+await A.fill("واحد پول", "ریال");
+await sl(700);
+await A.until("document.documentElement.dataset.theme==='dark'");
+await A.go("/app/accounts");
+ok("theme persists before paint", (await A.ev("return getComputedStyle(document.documentElement).colorScheme")) === "dark");
+await A.until("document.querySelector('.hero-card strong').innerText.includes('۴۰۹٬۵۰۰٬۰۰۰')", "rial");
+ok("rial shown", (await A.text()).includes("ریال"), (await A.text()).slice(0, 200));
+sql("update finely.user_settings set currency_code='IRT',theme='light'");
+// over 1000 rows
+sql(
+  `insert into finely.transactions(user_id,transaction_type,amount,occurred_on,account_id,category_id,note) select u.id,case when g%9=0 then 'income' else 'expense' end,case when g%9=0 then 60000000+g*9000 else 1000000+(g*7919%9000000) end,current_date-(g/4),(select id from finely.accounts where name='کارت بانکی'),(select id from finely.categories where category_type=case when g%9=0 then 'income' else 'expense' end order by md5(id::text||g) limit 1),case when g%3=0 then 'نمونه '||g else '' end from auth.users u,generate_series(1,2400) g`,
+);
+const want = sql("select sum(case transaction_type when 'income' then amount when 'expense' then -amount else 0 end)+(select sum(opening_balance) from finely.accounts) from finely.transactions");
+await A.go("/app/accounts");
+const fa = new Intl.NumberFormat("fa-IR").format(Math.round(Number(want) / 10));
+await sl(1200);
+ok("totals cover 2,400+ rows", (await A.text()).includes(fa), fa + " vs " + (await A.text()).slice(0, 200));
+// second device + revoke
+const B = await browser("b", 9382);
+await B.login("u@x.io");
+await B.until("location.pathname==='/app'");
+await sl(900);
+await A.go("/app/settings");
+await A.until("document.body.innerText.includes('آخرین فعالیت')", "second device listed");
+await A.ev("[...document.querySelectorAll('.row button')].find(b=>b.innerText==='خروج').click()");
+await sl(900);
+await B.ev("const n=Date.now;Date.now=()=>n()+120000;document.dispatchEvent(new Event('visibilitychange'))");
+await B.until("location.pathname==='/login'&&document.querySelector('.message')", "open page of a revoked device lands on login");
+ok("revoked device signed out", (await B.text()).includes("از این دستگاه خارج شدی"));
+await A.go("/app/accounts");
+await sl(1200);
+ok("current device still works", (await A.text()).includes(fa));
+// forgot
+await B.go("/forgot-password");
+await B.ev("document.querySelector('[name=email]').value='u@x.io';document.querySelector('form').requestSubmit()");
+await B.until("location.search.includes('reset-sent')");
+ok("forgot password", true);
+const r = await fetch(base + "/auth/confirm?token_hash=x&type=email&next=https://evil.com", { redirect: "manual" });
+ok("confirm failure stays on site", r.headers.get("location").startsWith(base + "/login"));
+A.close();
+B.close();
+done();

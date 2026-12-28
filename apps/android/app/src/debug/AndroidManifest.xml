@@ -1,0 +1,4 @@
+<!-- Only a debug build may talk to a development server without https. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application android:usesCleartextTraffic="true" tools:targetApi="28" />
+</manifest>

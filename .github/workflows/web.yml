@@ -1,0 +1,49 @@
+name: Web
+
+on:
+  push:
+    paths: ['apps/web/**', '.github/workflows/web.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: apps/web
+
+jobs:
+  check:
+    name: Types, lint and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: apps/web/package.json }
+      - run: bun install --frozen-lockfile
+      - run: bunx next typegen
+      - run: bun run check
+      - run: bun run test
+
+  browser:
+    name: Database and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: apps/web/package.json }
+      - run: bun install --frozen-lockfile
+      # A Postgres in Docker, made for this run and thrown away. No project keys are needed.
+      - run: node tests/e2e/run.mjs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-tests
+          path: apps/web/tests/e2e/out

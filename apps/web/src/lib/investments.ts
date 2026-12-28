@@ -1,8 +1,10 @@
+import type { IconName } from "@/components/icons";
 import { createClient } from "@/lib/supabase/client";
 import { fetchAll } from "@/lib/finance";
+import { fromStart } from "@/lib/start";
 
 export type AssetType = "crypto" | "gold" | "fiat" | "other";
-export type InvestmentTransaction = { id: string; transaction_type: "buy" | "sell"; quantity: number; amount_paid: number | null; occurred_on: string; created_at: string };
+export type InvestmentTransaction = { id: string; transaction_type: "buy" | "sell"; quantity: number; amount_paid: number | null; occurred_on: string; note: string; created_at: string };
 export type Investment = { id: string; asset_type: AssetType; asset_code: string; asset_name: string; investment_transactions: InvestmentTransaction[] };
 export type Prices = Record<string, number>;
 
@@ -39,10 +41,21 @@ export function holding(rows: InvestmentTransaction[]) {
   return { quantity, cost, valid };
 }
 
-export async function loadInvestments() {
+export const loadInvestments = () => fromStart((shared) => shared.investments, () => {
   const db = createClient();
-  return fetchAll<Investment>((from, to) => db.from("investments").select("id,asset_type,asset_code,asset_name,investment_transactions(id,transaction_type,quantity,amount_paid,occurred_on,created_at)", { count: "exact" }).order("created_at").order("id").range(from, to));
+  return fetchAll<Investment>((from, to) => db.from("investments").select("id,asset_type,asset_code,asset_name,investment_transactions(id,transaction_type,quantity,amount_paid,occurred_on,note,created_at)", { count: "exact" }).order("created_at").order("id").range(from, to));
+});
+/** `old` when the source of the prices did not answer and these are the last ones known. */
+export type Quote = { prices: Prices; at: number; old: boolean };
+const quoteKey = "finely.prices";
+export async function loadQuote(): Promise<Quote | null> {
+  try { const response = await fetch("/api/prices"); if (response.ok) { const quote = await response.json() as Quote; localStorage.setItem(quoteKey, JSON.stringify(quote)); return quote; } } catch { /* the copy below */ }
+  try { const kept = JSON.parse(localStorage.getItem(quoteKey) ?? "null") as Quote | null; return kept && { ...kept, old: true }; } catch { return null; }
 }
-export async function loadPrices(): Promise<Prices> {
-  try { const response = await fetch("/api/prices"); return response.ok ? await response.json() : {}; } catch { return {}; }
-}
+export const loadPrices = async (): Promise<Prices> => (await loadQuote())?.prices ?? {};
+
+const ASSET_COLORS: Record<string, string> = { btc: "#f7931a", eth: "#627eea", usdt: "#26a17b", usdc: "#2775ca", bnb: "#d9a400", ton: "#0098ea", "gold-gram": "#eab308", "gold-coin": "#f2a600", usd: "#22a05a", eur: "#3b82f6", gbp: "#8b5cf6", try: "#ef4444", aed: "#06a4bf" };
+const TYPE_BADGE: Record<AssetType, { icon: IconName; color: string }> = { gold: { icon: "coins", color: "#f2a600" }, crypto: { icon: "trend", color: "#6a4ce2" }, fiat: { icon: "cash", color: "#00b894" }, other: { icon: "wallet", color: "#8a93a3" } };
+export const assetBadge = (item: Investment) => ({ icon: TYPE_BADGE[item.asset_type].icon, color: ASSET_COLORS[item.asset_code] ?? TYPE_BADGE[item.asset_type].color });
+/** Today's value where a live price exists, otherwise what was paid. */
+export const portfolioValue = (items: Investment[], prices: Prices) => items.reduce((sum, item) => { const { quantity, cost } = holding(item.investment_transactions); const price = unitPrice(item.asset_code, prices); return sum + (price === null ? cost : price * quantity); }, 0);

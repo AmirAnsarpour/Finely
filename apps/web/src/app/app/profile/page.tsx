@@ -1,4 +1,4 @@
-import { PageHeader } from "@/components/panel";
-import { ProfileForm } from "@/components/profile-form";
+import { redirect } from "next/navigation";
 
-export default function ProfilePage() { return <><PageHeader title="پروفایل" description="نام، تصویر و رمز عبورت" /><ProfileForm /></>; }
+/** The profile is part of the settings page; this keeps old links working. */
+export default function ProfilePage() { redirect("/app/settings"); }

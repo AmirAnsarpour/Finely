@@ -5,8 +5,9 @@ import { cachedSupabaseFetch } from "./cached-fetch";
 export function createClient() {
   const { url, publishableKey } = getSupabaseConfig();
   return createBrowserClient(url, publishableKey, {
-    db: { schema: "finely" },
+    // No automatic retries: under load they are what keeps a server down. The page itself tries again, with growing pauses.
+    db: { schema: "finely", retry: false },
     auth: { persistSession: true, autoRefreshToken: true },
-    global: { fetch: cachedSupabaseFetch },
+    global: { fetch: cachedSupabaseFetch as typeof fetch },
   });
 }

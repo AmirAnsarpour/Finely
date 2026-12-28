@@ -2,7 +2,8 @@ import type { NextConfig } from "next";
 import { resolve } from "node:path";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // deploy/Dockerfile asks for it: a small folder with only what the server needs.
+  output: process.env.STANDALONE ? "standalone" : undefined,
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
