@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 import { DateField } from "@/components/app-date-picker";
 import { useCurrency } from "@/components/currency-provider";
+import { mask } from "@/lib/privacy";
 import { Badge, Card, CountUp, Dialog, EmptyState, Loading, Money, PageHeader } from "@/components/panel";
 import { AppAmountInput, AppButton, AppInput, AppQuantityInput, AppSelect, DeleteButton, Field, Segmented } from "@/components/ui-controls";
 import { createClient } from "@/lib/supabase/client";
@@ -17,7 +18,7 @@ const quantityFormat = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 8
 const unitOf = (code: string) => ASSETS.find((item) => item.code === code)?.unit ?? "واحد";
 
 const usdtFormat = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 });
-function Usdt({ amount, sign }: { amount: number; sign?: boolean }) { return <span className="money"><bdi dir="ltr">{amount < 0 ? "−" : sign ? "+" : ""}{usdtFormat.format(Math.abs(amount))}</bdi> <small>تتر</small></span>; }
+function Usdt({ amount, sign }: { amount: number; sign?: boolean }) { const { hidden } = useCurrency(); const text = usdtFormat.format(Math.abs(amount)); return <span className={`money${hidden ? " is-hidden" : ""}`} {...(hidden ? { role: "img", "aria-label": "مبلغ پنهان" } : {})}><bdi aria-hidden={hidden || undefined} dir="ltr">{amount < 0 ? "−" : sign ? "+" : ""}{hidden ? mask(text) : text}</bdi> <small>تتر</small></span>; }
 
 export function InvestmentsWorkspace() {
   const { data, error, reload } = useQuery(loadInvestments); const { data: quote } = useQuery(loadQuote); const prices = quote === undefined ? undefined : quote?.prices ?? {}; const { ready, label } = useCurrency(); const [{ unit }, setUnit] = useSessionState("investment-unit", { unit: "money" as "money" | "usdt" });

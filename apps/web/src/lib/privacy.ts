@@ -11,4 +11,5 @@ export function togglePrivate() {
   const on = root().toggleAttribute("data-private"); try { if (on) localStorage.setItem(key, "1"); else localStorage.removeItem(key); } catch { /* storage unavailable */ }
   window.dispatchEvent(new Event("finely:private"));
 }
-export const MASK = "•••";
+/** The same text with every digit replaced: nothing to read in the page itself, and as wide as the real one, so nothing moves. The styles blur it. */
+export const mask = (text: string) => text.replace(/[۰-۹]/g, "۸");

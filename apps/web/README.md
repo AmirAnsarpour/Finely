@@ -50,11 +50,12 @@ The iPhone steps come from other projects' guides, and have not been tried on a 
 
 Each step works by itself; the site runs without them.
 
-1. **Server key.** Set `SUPABASE_SECRET_KEY`. Limits on login attempts, bank messages from a phone, the error log, the health page and the saved gold and dollar prices need it.
+1. **Server key.** Set `SUPABASE_SECRET_KEY`. Limits on login attempts, bank messages from a phone, the error log, the health page, the saved gold and dollar prices and the AI connection need it.
 2. **Login limits per visitor.** Supabase counts attempts per address, and sees only this server's. Turn on Authentication → Rate Limits → IP address forwarding, use a key that starts with `sb_secret_` (an older one is not accepted for this), then set `AUTH_FORWARD_IP=1`. On your own server this is already on.
 3. **Captcha.** Make a Turnstile widget at Cloudflare. Put its site key in `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, deploy, and then its secret in Supabase under Authentication → Attack Protection. In the other order, nobody can log in until the deploy is done.
-4. **Alerts.** Open `/app/health` while logged in, copy the id it shows into `ADMIN_USER_IDS`, and set `ALERT_WEBHOOK_URL`. A new error is reported at once, a repeated one at most every three hours.
+4. **Admin and alerts.** Open `/app/health` while logged in and copy the id it shows into `ADMIN_USER_IDS`. That account alone sees the health page and the AI page. Set `ALERT_WEBHOOK_URL` as well: a new error is reported at once, a repeated one at most every three hours.
 5. **Uptime.** Point an uptime monitor outside this host at `/api/health`: 200 is fine, 503 means the database does not answer. The site cannot report its own outage.
+6. **AI.** The admin connects one service at `/app/insights`, for everybody. The server itself calls the provider, so the provider has to be reachable from it. The daily limits per person and for all together are set on the same page. Changing `SUPABASE_SECRET_KEY` makes the saved key unreadable; enter it again.
 
 ### Under load
 
@@ -64,11 +65,11 @@ Each step works by itself; the site runs without them.
 
 ## Privacy
 
-- A recognised bank message is read in the browser and not sent anywhere. Any other sentence pasted there goes to the person's own AI service, if one is connected, when they press the button.
+- A recognised bank message is read in the browser and not sent anywhere. Any other sentence pasted there goes to the AI service of the site, if one is connected, when they press the button.
 - The Android app sees every new SMS once its owner allows it. It decides on the phone, and sends only messages that look like a bank transaction, never one-time passwords.
 - A message that arrives through `/api/sms` is read on the server and its text is not stored. Amount, day, last four digits and balance are kept. The key is stored only as a hash and can only add messages.
 - A spreadsheet to import is read in the browser. Only the rows the person confirms are saved.
-- AI keys stay in the browser. Requests go straight to the provider the person chose. Analyses and chat send category totals; instalments, goals and single notes are sent only by the features that work on them.
+- The AI key is encrypted with a secret that is not in the database, and never sent to a browser, not even the admin's. A browser can only name one of a few fixed tasks (`lib/ai-server.ts`); the server writes the request from the person's own records and passes on only the expected answer. Analysis and chat are for the admin alone. Notes are sent for guessing a category, names of debts and goals never. How often it is used is counted, not what was asked. Everybody can turn the helpers off in the settings.
 - Row level security decides who sees a row. Members of a shared budget see its expenses, never each other's own transactions.
 - The last answer of the database is kept in `localStorage` for when the server is away, and so are transactions that wait to be sent. Signing out removes both, and the lock; it warns first if something was not sent.
 - The error log holds a code, a page and a message without quoted text or numbers. `/privacy` tells users all this; change it when the behaviour changes.

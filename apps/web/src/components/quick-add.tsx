@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useAiConfig, useUnits } from "@/components/ai-parts";
+import { useAiState } from "@/components/ai-parts";
 import { useCurrency } from "@/components/currency-provider";
 import { Dialog, Loading } from "@/components/panel";
 import { TransactionDialog } from "@/components/transaction-dialog";
@@ -61,12 +61,12 @@ function DailyWork() {
 }
 
 let checked = false;
-/** Once per visit: writes this month's analysis if the user asked for that and there is none yet. */
+/** Once per visit: writes this month's analysis if the admin asked for that and there is none yet. */
 function MonthlyAnalysis() {
-  const config = useAiConfig(); const { ready } = useCurrency(); const units = useUnits();
+  const state = useAiState(); const { ready, calendar } = useCurrency();
   useEffect(() => {
-    if (checked || !config || !ready) return;
-    checked = true; if (config.autoMonthly) void runAnalysis(units, true).catch((error) => console.error("[finely]", error));
-  }, [config, ready, units]);
+    if (checked || !state || !ready) return;
+    checked = true; if (state.admin && state.settings?.autoMonthly) void runAnalysis(calendar, true).catch((error) => console.error("[finely]", error));
+  }, [state, ready, calendar]);
   return null;
 }

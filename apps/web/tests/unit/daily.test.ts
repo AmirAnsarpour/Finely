@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import type { Cheque } from "@/lib/cheques";
-import { correction, daily, ifBought } from "@/lib/daily";
+import { correction, daily, fromKept, ifBought } from "@/lib/daily";
 import type { Plans } from "@/lib/forecast";
 import { openBook, summarize, type Account, type Transaction } from "@/lib/finance";
 import type { Recurring } from "@/lib/recurring";
+import { keptNow } from "@/lib/settings";
 import { readBalance, parseBankSms } from "@/lib/sms";
 
 const account = (id: string, opening_balance: number, account_type = "bank"): Account => ({ id, name: id, account_type, color: "#000000", opening_balance, archived_at: null });
@@ -53,4 +54,12 @@ test("a cheque the user wrote is set aside, one they were given only counts once
   expect(rate()).toBe(100); expect(rate(cheque({}))).toBe(60); expect(rate(cheque({ direction: "received" }))).toBe(100); expect(rate(cheque({ status: "bounced" }))).toBe(60); expect(rate(cheque({ status: "cleared", settled_on: "2026-11-30" }))).toBe(100);
   // Cleared today: the balance fell, but nobody went shopping.
   const rows = [spend(400, NOW, { tags: ["چک"] })]; expect(daily(bookOf([account("bank", 1000)], rows), plans({ rules: [rule({})] }), rows, "gregorian", 0, NOW).spent).toBe(0);
+});
+test("money kept until a day is free on that day", () => {
+  expect(keptNow({ amount: 5, until: "2026-12-02" }, NOW).amount).toBe(5); expect(keptNow({ amount: 5, until: NOW }, NOW)).toEqual({ amount: 0, until: null }); expect(keptNow({ amount: 5, until: null }, NOW).amount).toBe(5);
+});
+test("an expense says how much of the kept money it takes", () => {
+  const book = bookOf([account("bank", 1000), account("card", 0, "credit")]); expect(fromKept(book, "bank", 600, 400)).toBe(0); expect(fromKept(book, "bank", 700, 400)).toBe(100); expect(fromKept(book, "card", 700, 400)).toBe(0); expect(fromKept(book, "bank", 700, 0)).toBe(0);
+  // Changing a transaction counts only the difference.
+  const old = spend(300, NOW); expect(fromKept(bookOf([account("bank", 1000)], [old]), "bank", 600, 400, old)).toBe(0);
 });

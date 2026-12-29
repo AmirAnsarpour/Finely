@@ -1,14 +1,14 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { ConnectHint, Thinking, useAiConfig, useUnits } from "@/components/ai-parts";
+import { Thinking, useAi } from "@/components/ai-parts";
 import { useCurrency } from "@/components/currency-provider";
 import { Badge, Card, Dialog, EmptyState, Loading, Money, PageHeader, Progress } from "@/components/panel";
 import { AppAmountInput, AppButton, AppSelect, DeleteButton, Field, type SelectOption } from "@/components/ui-controls";
-import { askAi, parseBudgets, plain, PROMPTS, recentMonths, type Units } from "@/lib/ai";
+import { askAi } from "@/lib/ai";
 import { createClient } from "@/lib/supabase/client";
 import { must, UserError } from "@/lib/errors";
-import { active, byId, categoryOptions, currentUserId, loadBudgets, perCalendar, readBook, sumByCategory, swatch, type Book, type Budget, type Category } from "@/lib/finance";
+import { active, byId, categoryOptions, currentUserId, loadBudgets, perCalendar, readBook, swatch, type Budget, type Category } from "@/lib/finance";
 import { categoryIcon } from "@/lib/category-icon";
 import { removeWithUndo } from "@/lib/undo";
 import { useAction, useQuery } from "@/lib/hooks";
@@ -25,14 +25,14 @@ export function forecastText({ forecast, limit, spent }: BudgetState) {
 }
 
 export function BudgetsWorkspace() {
-  const { ready, calendar } = useCurrency(); const { data, error, reload } = useQuery(loadPage[calendar]); const [dialog, setDialog] = useState<BudgetState | "new" | null>(null); const [suggesting, setSuggesting] = useState(false);
+  const ai = useAi(); const { ready, calendar } = useCurrency(); const { data, error, reload } = useQuery(loadPage[calendar]); const [dialog, setDialog] = useState<BudgetState | "new" | null>(null); const [suggesting, setSuggesting] = useState(false);
   const month = ready ? monthKey(today(), calendar) : ""; // the clock is only read in the browser
   const items = data && month ? budgetStates(data.book, data.budgets, month) : [];
   const categories = byId(data?.book.categories ?? []); const used = new Set(data?.budgets.map((item) => item.category_id));
   const expense = active(data?.book.categories ?? []).filter((item) => item.category_type === "expense"); const free = expense.filter((item) => !used.has(item.id));
   const { limit, spent: total } = budgetTotals(items);
   return <>
-    <PageHeader title="بودجه" description={month ? `سقف هزینهٔ هر دسته در ${monthLabel(month, calendar)}` : "سقف هزینهٔ هر دسته"}><AppButton variant="soft" icon="sparkle" disabled={!ready || !expense.length} onClick={() => setSuggesting(true)}>پیشنهاد بودجه</AppButton><AppButton icon="plus" disabled={!ready || !free.length} onClick={() => setDialog("new")}>بودجهٔ تازه</AppButton></PageHeader>
+    <PageHeader title="بودجه" description={month ? `سقف هزینهٔ هر دسته در ${monthLabel(month, calendar)}` : "سقف هزینهٔ هر دسته"}>{ai && <AppButton variant="soft" icon="sparkle" disabled={!ready || !expense.length} onClick={() => setSuggesting(true)}>پیشنهاد بودجه</AppButton>}<AppButton icon="plus" disabled={!ready || !free.length} onClick={() => setDialog("new")}>بودجهٔ تازه</AppButton></PageHeader>
     {!data || !ready ? <Loading shape="hero-tiles" error={error} retry={reload} /> : !items.length ? <Card><EmptyState icon="budget" title="هنوز بودجه‌ای نداری"><p>{free.length ? "از یک دستهٔ پرخرج مثل خوراک شروع کن." : "اول یک دستهٔ هزینه بساز، بعد برایش سقف بگذار."}</p></EmptyState></Card> : <>
       <section className="hero-card"><div><span>{total > limit ? "بیشتر از سقف" : "باقی‌ماندهٔ بودجه"}</span><strong><Money amount={Math.abs(limit - total)} /></strong></div><dl><div><dt>خرج‌شده</dt><dd><Money amount={total} compact /></dd></div><div><dt>کل سقف</dt><dd><Money amount={limit} compact /></dd></div></dl></section>
       <div className="tiles">{items.map((item) => { const rest = item.limit - item.spent; const forecast = forecastText(item); return <button type="button" className="card tile tile--tint" style={{ "--tint": swatch(item.category?.color) } as React.CSSProperties} key={item.id} onClick={() => setDialog(item)}>
@@ -44,7 +44,7 @@ export function BudgetsWorkspace() {
         {forecast && <small className={item.forecast?.overOn ? "is-warning" : ""}>{forecast}</small>}
       </button>; })}</div></>}
     {dialog && <BudgetDialog key={dialog === "new" ? "new" : dialog.id} initial={dialog === "new" ? undefined : dialog} options={categoryOptions([...categories.values()]).filter(({ value }) => value === (dialog !== "new" && dialog.category_id) || free.some((item) => item.id === value))} onClose={() => setDialog(null)} onSaved={reload} />}
-    {suggesting && data && <SuggestDialog book={data.book} budgets={data.budgets} categories={expense} onClose={() => setSuggesting(false)} onSaved={reload} />}
+    {suggesting && data && <SuggestDialog budgets={data.budgets} categories={expense} onClose={() => setSuggesting(false)} onSaved={reload} />}
   </>;
 }
 
@@ -70,22 +70,11 @@ function BudgetDialog({ initial, options, onClose, onSaved }: { initial?: Budget
   </form></Dialog>;
 }
 
-function spendingHistory({ months, categories: all }: Book, categories: Category[], budgets: Budget[], units: Units) {
-  const keys = recentMonths(7, units.calendar).slice(0, -1).filter((key) => months.has(key)); const limits = new Map(budgets.map((item) => [item.category_id, item.monthly_limit]));
-  const sums = keys.map((key) => new Map(sumByCategory(months.get(key)!, "expense", all).map((item) => [item.id, item.amount])));
-  const lines = categories.filter((item) => sums.some((month) => month.has(item.id))).map((item) => `${item.name}${limits.has(item.id) ? ` (current budget ${plain(Number(limits.get(item.id)), units)})` : ""}: ${sums.map((month) => plain(month.get(item.id) ?? 0, units)).join(", ")}`);
-  return lines.length ? [`Currency: ${units.label}`, `Months: ${keys.join(", ")}`, ...lines].join("\n") : "";
-}
 type Suggestion = { category: Category; amount: string; reason: string; use: boolean };
 /** Nothing is saved until the user has seen, edited and accepted the amounts. */
-function SuggestDialog({ book, budgets, categories, onClose, onSaved }: { book: Book; budgets: Budget[]; categories: Category[]; onClose: () => void; onSaved: () => void }) {
-  const units = useUnits(); const config = useAiConfig(); const { toStorage } = useCurrency(); const { busy, error, run } = useAction(); const [items, setItems] = useState<Suggestion[] | null>(null);
-  const [input] = useState(() => spendingHistory(book, categories, budgets, units));
-  const ask = () => void run(async () => {
-    const reply = parseBudgets(await askAi("budgets", PROMPTS.budgets(config!), input));
-    const found = reply.flatMap(({ name, amount, reason }) => { const category = categories.find((item) => item.name === name); return category ? [{ category, amount, reason, use: true }] : []; });
-    if (!found.length) throw new UserError("پاسخ مدل قابل خواندن نبود. دوباره امتحان کن یا مدل دیگری انتخاب کن."); setItems(found);
-  });
+function SuggestDialog({ budgets, categories, onClose, onSaved }: { budgets: Budget[]; categories: Category[]; onClose: () => void; onSaved: () => void }) {
+  const { label, toStorage } = useCurrency(); const { busy, error, run } = useAction(); const [items, setItems] = useState<Suggestion[] | null>(null);
+  const ask = () => void run(async () => { const { items: found } = await askAi("budgets"); setItems(found.flatMap(({ id, amount, reason }) => { const category = categories.find((item) => item.id === id); return category ? [{ category, amount, reason, use: true }] : []; })); });
   const change = (id: string, next: Partial<Suggestion>) => setItems((old) => old!.map((item) => item.category.id === id ? { ...item, ...next } : item));
   const apply = () => void run(async () => {
     const chosen = items!.filter((item) => item.use && Number(item.amount) > 0); if (!chosen.length) throw new UserError("حداقل یک مورد را انتخاب کن.");
@@ -94,11 +83,10 @@ function SuggestDialog({ book, budgets, categories, onClose, onSaved }: { book: 
     onSaved(); onClose();
   });
   return <Dialog title="پیشنهاد بودجه" onClose={onClose}>
-    {config === null ? <ConnectHint /> : !input ? <EmptyState icon="budget" title="هنوز سابقه‌ای نیست"><p>برای پیشنهاد دادن، حداقل هزینه‌های یک ماه کامل لازم است.</p></EmptyState> : <>
-      {!items && !busy && <><p className="hint">فقط متن زیر برای سرویس خودت فرستاده می‌شود.</p><pre className="sent" dir="auto" tabIndex={0}>{input}</pre></>}
-      {!items && busy && <Thinking label="در حال بررسی ماه‌های قبل…" />}
-      {items && <div className="suggestions">{items.map((item) => <div key={item.category.id}><label className="check"><input type="checkbox" checked={item.use} onChange={(event) => change(item.category.id, { use: event.target.checked })} /><strong>{item.category.name}</strong></label><AppAmountInput aria-label={`سقف ${item.category.name} (${units.label})`} value={item.amount} disabled={!item.use} onValueChange={(amount) => change(item.category.id, { amount })} /><small>{item.reason}</small></div>)}</div>}
-      {error && <p className="message is-error" role="alert">{error}</p>}
-      <footer className="form__footer">{items ? <AppButton icon="check" disabled={busy} onClick={apply}>ثبت سقف‌ها</AppButton> : <AppButton icon="sparkle" disabled={busy || !config} onClick={ask}>پیشنهاد بده</AppButton>}</footer></>}
+    {!items && !busy && <p className="hint">برای هوش مصنوعی فقط اسم دسته‌های هزینه، جمع هر کدام در شش ماه کامل اخیر و سقف فعلی‌شان فرستاده می‌شود.</p>}
+    {!items && busy && <Thinking label="در حال بررسی ماه‌های قبل…" />}
+    {items && <div className="suggestions">{items.map((item) => <div key={item.category.id}><label className="check"><input type="checkbox" checked={item.use} onChange={(event) => change(item.category.id, { use: event.target.checked })} /><strong>{item.category.name}</strong></label><AppAmountInput aria-label={`سقف ${item.category.name} (${label})`} value={item.amount} disabled={!item.use} onValueChange={(amount) => change(item.category.id, { amount })} /><small>{item.reason}</small></div>)}</div>}
+    {error && <p className="message is-error" role="alert">{error}</p>}
+    <footer className="form__footer">{items ? <AppButton icon="check" disabled={busy} onClick={apply}>ثبت سقف‌ها</AppButton> : <AppButton icon="sparkle" disabled={busy} onClick={ask}>پیشنهاد بده</AppButton>}</footer>
   </Dialog>;
 }

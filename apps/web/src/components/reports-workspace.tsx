@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AskAiButton, useUnits, type AiQuestion } from "@/components/ai-parts";
+import { AskAiButton, type AiQuestion } from "@/components/ai-parts";
+import { CategoryLink } from "@/components/category-link";
 import { FlowChart } from "@/components/charts";
 import { useCurrency } from "@/components/currency-provider";
 import { Badge, Card, EmptyState, Loading, Money, PageHeader, Progress, TransactionRow } from "@/components/panel";
@@ -9,14 +10,13 @@ import { MonthReview } from "@/components/month-review";
 import { describe } from "@/components/transactions-workspace";
 import { AppButton, Segmented } from "@/components/ui-controls";
 import { Icon } from "@/components/icons";
-import { byId, familyOf, loadBudgets, loaderFor, loadLatest, loadMonth, perCalendar, readBook, sumByCategory, swatch, totals, type Book, type Budget, type Transaction } from "@/lib/finance";
-import { plain, PROMPTS, recentMonths } from "@/lib/ai";
+import { byId, loadBudgets, loaderFor, loadLatest, loadMonth, perCalendar, readBook, sumByCategory, swatch, totals, type Book, type Budget, type Transaction } from "@/lib/finance";
 import { categoryIcon } from "@/lib/category-icon";
 import { downloadCsv } from "@/lib/csv";
 import { budgetStates } from "@/lib/insights";
 import { loadInvestments, type Investment } from "@/lib/investments";
 import { useQuery } from "@/lib/hooks";
-import { dateParts, daysInMonth, monthKey, monthLabel, monthName, shiftMonth, today } from "@/lib/dates";
+import { dateParts, daysInMonth, monthEnd, monthKey, monthLabel, monthName, monthStart, shiftMonth, today } from "@/lib/dates";
 
 const percent = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 });
 const digits = new Intl.NumberFormat("fa-IR", { useGrouping: false });
@@ -36,7 +36,7 @@ function change(value: number, before: number) {
 
 function Reports({ book, budgets, investments }: { book: Book; budgets: Budget[]; investments: Investment[] }) {
   const { calendar, formatDate } = useCurrency(); const thisMonth = monthKey(today(), calendar); const [selected, setSelected] = useState(thisMonth);
-  const { months } = book; const units = useUnits(); const [review, setReview] = useState(false);
+  const { months } = book; const [review, setReview] = useState(false);
   // Sums come with the book. The transactions themselves are only fetched for the month on screen.
   const { data: rows, error, reload } = useQuery(loadMonth(selected, calendar)); const flows = months.get(selected) ?? []; const sums = totals(flows); const before = totals(months.get(shiftMonth(selected, -1)) ?? []);
   // Twelve consecutive months ending now, or ending at the selection once it moves further back.
@@ -49,7 +49,7 @@ function Reports({ book, budgets, investments }: { book: Book; budgets: Budget[]
   const tracked = budgetStates(book, budgets, selected);
   const invested = useMemo(() => { const sums = new Map<string, { buy: number; sell: number }>(); for (const item of investments) for (const row of item.investment_transactions) { const key = monthKey(row.occurred_on, calendar); const sum = sums.get(key) ?? { buy: 0, sell: 0 }; sum[row.transaction_type] += Number(row.amount_paid ?? 0); sums.set(key, sum); } return sums; }, [investments, calendar]);
   const activity = invested.get(selected) ?? { buy: 0, sell: 0 }; const everBought = [...invested.values()].reduce((sum, item) => sum + item.buy, 0);
-  const ask = (id: string, name: string) => ({ purpose: "category", title: `بررسی «${name}»`, system: PROMPTS.category, input: [`Currency: ${units.label}`, `Category: ${name}`, "Monthly totals (the last month is still in progress):", ...recentMonths(6, calendar).map((key) => `${monthLabel(key, calendar)}: ${plain((months.get(key) ?? []).reduce((sum, row) => row.transaction_type === "expense" && familyOf(id, book.categories).includes(row.category_id ?? "") ? sum + Number(row.amount) : sum, 0), units)}`)].join("\n") });
+  const ask = (id: string, name: string): AiQuestion => ({ task: "category", id, title: `بررسی «${name}»`, sends: "اسم این دسته و زیردسته‌هایش و جمع هر ماهشان در شش ماه اخیر." });
   const latest = [thisMonth, ...months.keys()].reduce((a, b) => a > b ? a : b);
 
   return <>
@@ -67,7 +67,7 @@ function Reports({ book, budgets, investments }: { book: Book; budgets: Budget[]
     </div>
     <Card title="روند ۱۲ ماه" aside={<small>برای دیدن هر ماه، روی ستونش بزن</small>}><FlowChart points={trend} selected={selected} onSelect={setSelected} caption="درآمد و هزینهٔ ۱۲ ماه" /></Card>
     {!flows.length ? <Card><EmptyState icon="chart" title={`در ${monthLabel(selected, calendar)} چیزی ثبت نشده`} /></Card> : <>
-      <div className="columns"><Breakdown title="هزینه به تفکیک دسته" items={sumByCategory(flows, "expense", book.categories)} empty="این ماه هزینه‌ای ثبت نشده." ask={ask} /><Breakdown title="منابع درآمد" items={sumByCategory(flows, "income", book.categories)} empty="این ماه درآمدی ثبت نشده." /></div>
+      <div className="columns"><Breakdown title="هزینه به تفکیک دسته" type="expense" from={monthStart(selected, calendar)} to={monthEnd(selected, calendar)} items={sumByCategory(flows, "expense", book.categories)} empty="این ماه هزینه‌ای ثبت نشده." ask={ask} /><Breakdown title="منابع درآمد" type="income" from={monthStart(selected, calendar)} to={monthEnd(selected, calendar)} items={sumByCategory(flows, "income", book.categories)} empty="این ماه درآمدی ثبت نشده." /></div>
       {!rows ? <Loading shape="chart" error={error} retry={reload} /> : <Card title="جریان روزانه"><FlowChart points={daily} caption={`درآمد و هزینهٔ روزهای ${monthLabel(selected, calendar)}`} /></Card>}
       {biggest.length > 0 && <Card title="بزرگ‌ترین هزینه‌ها" className="card--list">{biggest.map((row) => { const text = describe(row, accounts, categories); return <TransactionRow key={row.id} row={row} {...text} detail={`${text.detail} · ${formatDate(row.occurred_on)}`} />; })}</Card>}
     </>}
@@ -105,13 +105,21 @@ function YearTable({ months, invested }: { months: Book["months"]; invested: Map
   const years = [...months.keys(), ...invested.keys()].map((key) => Number(key.split("-")[0])); const first = Math.min(now, ...years); const last = Math.max(now, ...years);
   const rows = Array.from({ length: 12 }, (_, index) => { const key = `${year}-${String(index + 1).padStart(2, "0")}`; return { key, ...totals(months.get(key) ?? []), bought: invested.get(key)?.buy ?? 0 }; });
   const sum = rows.reduce((all, row) => ({ income: all.income + row.income, expense: all.expense + row.expense, net: all.net + row.net, bought: all.bought + row.bought }), { income: 0, expense: 0, net: 0, bought: 0 });
-  const cells = (row: typeof sum) => <><td>{format(row.income)}</td><td>{format(row.expense)}</td><td className={row.net < 0 ? "is-negative" : ""}><bdi dir="ltr">{row.net < 0 ? "−" : ""}{format(Math.abs(row.net))}</bdi></td><td>{row.income ? <bdi dir="ltr">{percent.format(row.net / row.income * 100)}٪</bdi> : "—"}</td><td>{format(row.bought)}</td></>;
+  const cells = (row: typeof sum) => <><td className="amount">{format(row.income)}</td><td className="amount">{format(row.expense)}</td><td className={row.net < 0 ? "is-negative" : ""}><bdi dir="ltr" className="amount">{row.net < 0 ? "−" : ""}{format(Math.abs(row.net))}</bdi></td><td>{row.income ? <bdi dir="ltr">{percent.format(row.net / row.income * 100)}٪</bdi> : "—"}</td><td className="amount">{format(row.bought)}</td></>;
   return <Card title={`جدول سال ${digits.format(year)}`} aside={<div className="stepper"><button type="button" className="icon-button" aria-label="سال قبل" disabled={year <= first} onClick={() => setYear(year - 1)}><Icon name="previous" /></button><button type="button" className="icon-button" aria-label="سال بعد" disabled={year >= last} onClick={() => setYear(year + 1)}><Icon name="next" /></button></div>}>
     <div className="table-scroll" tabIndex={0} role="region" aria-label={`جدول سال ${digits.format(year)}`}><table className="table"><caption>همهٔ مبلغ‌ها به {label}</caption><thead><tr><th>ماه</th><th>درآمد</th><th>هزینه</th><th>خالص</th><th>نرخ پس‌انداز</th><th>سرمایه‌گذاری</th></tr></thead>
       <tbody>{rows.map((row) => <tr key={row.key} className={row.income || row.expense || row.bought ? "" : "is-empty"}><th scope="row">{monthName(row.key, calendar)}</th>{cells(row)}</tr>)}</tbody><tfoot><tr><th scope="row">جمع</th>{cells(sum)}</tr></tfoot></table></div>
   </Card>;
 }
 
-function Breakdown({ title, items, empty, ask }: { ask?: (id: string, name: string) => AiQuestion; title: string; items: ReturnType<typeof sumByCategory>; empty: string }) {
-  return <Card title={title}>{items.length ? <div className="meters">{items.map((item) => <div key={item.id}><span><strong><Badge small icon={item.icon} color={item.color} />{item.name}</strong><small><Money amount={item.amount} compact /> · {percent.format(item.share)}٪{ask && <AskAiButton variant="ghost" label="بررسی" build={() => ask(item.id, item.name)} />}</small></span><Progress value={item.share} color={item.color} />{item.parts.length > 0 && <ul className="parts">{item.parts.map((part) => <li key={part.id}><span>{part.name}</span><Money amount={part.amount} compact /></li>)}</ul>}</div>)}</div> : <p className="hint">{empty}</p>}</Card>;
+type Sums = ReturnType<typeof sumByCategory>;
+/** Every name leads to the transactions behind its sum. */
+function Breakdown({ title, items, empty, ask, ...range }: { ask?: (id: string, name: string) => AiQuestion; title: string; items: Sums; empty: string; type: "income" | "expense"; from: string; to: string }) {
+  return <Card title={title}>{items.length ? <div className="meters">{items.map((item) => <div key={item.id}><span><CategoryLink filters={{ ...range, category: item.id }}><strong><Badge small icon={item.icon} color={item.color} />{item.name}</strong></CategoryLink><small><Money amount={item.amount} compact /> · {percent.format(item.share)}٪{ask && item.id && <AskAiButton variant="ghost" label="بررسی" question={ask(item.id, item.name)} />}</small></span><Progress value={item.share} color={item.color} />{item.parts.length > 0 && <Parts of={item} range={range} />}</div>)}</div> : <p className="hint">{empty}</p>}</Card>;
+}
+/** The subcategories, each with its share of the main one. */
+function Parts({ of: { id, amount, color, parts }, range }: { of: Sums[number]; range: { type: "income" | "expense"; from: string; to: string } }) {
+  const [all, setAll] = useState(false); const shown = all || parts.length < 5 ? parts : parts.slice(0, 3);
+  return <ul className="parts">{shown.map((part) => <li key={part.id}><span><CategoryLink filters={{ ...range, category: part.id === id ? "" : part.id }}>{part.name}</CategoryLink><small><Money amount={part.amount} compact /> · {percent.format(part.amount / amount * 100)}٪</small></span><Progress value={part.amount / amount * 100} color={color} /></li>)}
+    {shown.length < parts.length && <li><button type="button" className="text-link" onClick={() => setAll(true)}>{digits.format(parts.length - shown.length)} زیردستهٔ دیگر</button></li>}</ul>;
 }

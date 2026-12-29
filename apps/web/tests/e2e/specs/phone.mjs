@@ -9,10 +9,12 @@ const open = () => A.ev("return Boolean(document.querySelector('dialog[open]'))"
 
 await A.go("/app/goals");
 await A.ev("document.querySelector('.tabbar__add').click()");
+await A.until("document.querySelector('dialog[open]')?.innerText.includes('هدف تازه')"); await A.shot("phone-plus"); await A.click("هدف تازه"); await A.until("document.querySelector('dialog[open]')?.innerText.includes('نام هدف')"); ok("the plus offers what the page itself adds", true);
+await A.ev("document.querySelector('dialog[open] [aria-label=بستن]').click()"); await A.closed(); await A.ev("document.querySelector('.tabbar__add').click()"); await A.click("ثبت تراکنش");
 await A.fill("مبلغ", "50000"); await pull(30); ok("a small pull changes nothing", await open());
 await A.click("ثبت تراکنش"); await A.closed();
 ok("the plus records from any page", sql("select count(*) from finely.transactions t join auth.users u on u.id=t.user_id where u.email='phone@x.io'") === "1");
-await A.click("بیشتر"); ok("the sheet has the pages the bar has not", (await A.ev("return document.querySelectorAll('dialog[open] .menu-grid a').length")) === 11, await A.ev("return document.querySelector('dialog[open]').innerText"));
+await A.click("بیشتر"); ok("the sheet has the pages the bar has not", (await A.ev("return document.querySelectorAll('dialog[open] .menu-grid a').length")) === 10, await A.ev("return document.querySelector('dialog[open]').innerText"));
 await A.shot("phone-menu"); await pull(200); ok("a pull closes it", !await open());
 await A.click("بیشتر"); await A.click("گزارش‌ها"); await A.until("location.pathname==='/app/reports'"); ok("and so does choosing a page", !await open());
 await A.go("/app"); await A.ev("[...document.querySelectorAll('.tabbar button')].pop().click()"); await sl(300); ok("no field asked for the focus, so no button wears its ring", await A.ev("return document.activeElement===document.querySelector('dialog[open]')"));
@@ -52,5 +54,5 @@ insert into finely.budgets(user_id,category_id,monthly_limit,starts_on) select '
 insert into finely.goals(user_id,name,target_amount) values('${uid}','${long}',98765432109870);
 insert into finely.installments(user_id,name,creditor,monthly_amount,total_installments,total_amount,start_on) values('${uid}','${long}','${long}',8765432109870,12,98765432109870,current_date-40);
 insert into finely.cheques(user_id,direction,amount,due_on,party,bank,number) values('${uid}','paid',98765432109870,current_date+2,'${long}','${long}','۱۲۳۴۵۶۷۸۹۰۱۲۳۴۵۶')`);
-for (const path of ["", "/accounts", "/categories", "/budgets", "/reports", "/goals", "/recurring", "/installments", "/cheques", "/people", "/spaces", "/investments", "/insights", "/settings"]) { await A.go(`/app${path}`); await wide(path || "overview"); const cut = await A.ev("const l=[];for(const e of document.querySelectorAll('.content .money, .content button, .content strong')){const b=e.getBoundingClientRect();if(!b.width||e.closest('.table-scroll,.insights,.sr-only,.bone'))continue;const c=e.closest('.card,.hero-card,.tiles')?.getBoundingClientRect();if(b.left<-1||b.right>innerWidth+1||c&&(b.left<c.left-1||b.right>c.right+1))l.push(e.innerText.slice(0,40))}return l"); ok(`${path || "overview"} cuts nothing off`, !cut.length, JSON.stringify(cut)); await A.shot("phone-big" + path.replace("/", "-")); }
+for (const path of ["", "/accounts", "/categories", "/budgets", "/reports", "/goals", "/recurring", "/installments", "/cheques", "/people", "/spaces", "/investments", "/settings"]) { await A.go(`/app${path}`); await wide(path || "overview"); const cut = await A.ev("const l=[];for(const e of document.querySelectorAll('.content .money, .content button, .content strong')){const b=e.getBoundingClientRect();if(!b.width||e.closest('.table-scroll,.insights,.sr-only,.bone'))continue;const c=e.closest('.card,.hero-card,.tiles')?.getBoundingClientRect();if(b.left<-1||b.right>innerWidth+1||c&&(b.left<c.left-1||b.right>c.right+1))l.push(e.innerText.slice(0,40))}return l"); ok(`${path || "overview"} cuts nothing off`, !cut.length, JSON.stringify(cut)); await A.shot("phone-big" + path.replace("/", "-")); }
 A.close(); done();

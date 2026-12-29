@@ -43,7 +43,7 @@ SMTP_FROM=
 # false after the lines above work.
 MAIL_AUTOCONFIRM=true
 
-# 4. Optional. true closes sign-up, for example after you made your own account.
+# 4. Optional. DISABLE_SIGNUP=true closes sign-up. ADMIN_USER_IDS is your own id, shown on /app/health; without it nobody can connect the AI service.
 DISABLE_SIGNUP=false
 CONTACT=
 ADMIN_USER_IDS=

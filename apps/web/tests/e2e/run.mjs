@@ -15,6 +15,8 @@ const names = process.argv.slice(2).filter((item) => !item.startsWith("--"));
 const all = fs.readdirSync(path.join(here, "specs")).map((file) => path.basename(file, ".mjs"));
 // These time single animation frames, so they run by themselves and not at all on a shared CI machine.
 const VISUAL = ["calendar", "no-flicker", "sidebar", "theme-fade"];
+// Connects a service for the whole site, which would change the other tests.
+const ALONE = ["ai", ...VISUAL];
 // Goes back to an older database, which nothing after it could use.
 const LAST = "before-update";
 const wanted = names.length ? names : all.filter((name) => !process.env.CI || !VISUAL.includes(name));
@@ -114,7 +116,7 @@ try {
       CRON_SECRET: "test-secret",
       PRICES_URL: "http://localhost:3988/__prices",
       ALERT_WEBHOOK_URL: "http://localhost:3988/__alert",
-      ADMIN_USER_IDS: "00000000-0000-4000-8000-00000000ad31",
+      ADMIN_USER_IDS: "00000000-0000-4000-8000-00000000ad31,00000000-0000-4000-8000-00000000ad32",
       // The push test receives messages on a local https server with its own certificate.
       NODE_TLS_REJECT_UNAUTHORIZED: "0",
     };
@@ -130,9 +132,9 @@ try {
     await until(async () => (await fetch("http://localhost:3987/")).ok, "The app");
     // The first one counts whole tables, so it needs the database to itself. The others each have their own user.
     if (wanted.includes("core")) await spec("core");
-    const queue = wanted.filter((name) => name !== "core" && name !== LAST && !VISUAL.includes(name));
+    const queue = wanted.filter((name) => name !== "core" && name !== LAST && !ALONE.includes(name));
     await Promise.all(Array.from({ length: process.env.CI ? 2 : 4 }, async () => { for (let name = queue.shift(); name; name = queue.shift()) await spec(name); }));
-    for (const name of wanted.filter((item) => VISUAL.includes(item))) await spec(name);
+    for (const name of wanted.filter((item) => ALONE.includes(item))) await spec(name);
     if (wanted.includes(LAST)) await spec(LAST);
   }
 } catch (error) {

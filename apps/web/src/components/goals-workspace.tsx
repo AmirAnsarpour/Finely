@@ -2,35 +2,26 @@
 
 import { FormEvent, useState } from "react";
 import { DateField } from "@/components/app-date-picker";
-import { AskAiButton, useUnits } from "@/components/ai-parts";
+import { AskAiButton } from "@/components/ai-parts";
 import { useCurrency } from "@/components/currency-provider";
 import { Card, Dialog, EmptyState, Loading, Money, PageHeader, Ring } from "@/components/panel";
 import { AppAmountInput, AppButton, AppColorPicker, AppIconPicker, AppInput, DeleteButton, Field } from "@/components/ui-controls";
 import { createClient } from "@/lib/supabase/client";
 import { must, UserError } from "@/lib/errors";
-import { plain, PROMPTS, recentMonths } from "@/lib/ai";
-import { currentUserId, perCalendar, readBook, swatch, totals } from "@/lib/finance";
+import { currentUserId, swatch } from "@/lib/finance";
 import { goalIcon, iconFor, PICKABLE } from "@/lib/category-icon";
 import { dueState, loadGoals, savedOf, type Goal } from "@/lib/plans";
 import { useAction, useQuery } from "@/lib/hooks";
 import { removeWithUndo } from "@/lib/undo";
-import { monthLabel, today } from "@/lib/dates";
+import { today } from "@/lib/dates";
 
 const percent = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 0 });
 
-const loadPage = perCalendar(async (calendar) => { const [goals, book] = await Promise.all([loadGoals(), readBook(calendar)]); return { goals, book }; });
-
 export function GoalsWorkspace() {
-  const { ready, formatDate, calendar } = useCurrency(); const { data: page, error, reload } = useQuery(loadPage[calendar]); const data = page?.goals; const units = useUnits();
+  const { ready, formatDate } = useCurrency(); const { data, error, reload } = useQuery(loadGoals);
   const [dialog, setDialog] = useState<Goal | "new" | null>(null); const [payingId, setPaying] = useState<string | null>(null); const paying = data?.find((goal) => goal.id === payingId);
-  const question = () => {
-    const { months } = page!.book;
-    const lines = [`Currency: ${units.label}`, `Today: ${today()}`, "Recent months (the last one is still in progress):", ...recentMonths(6, units.calendar).map((key) => { const sums = totals(months.get(key) ?? []); return `${monthLabel(key, units.calendar)}: income ${plain(sums.income, units)}, expenses ${plain(sums.expense, units)}, surplus ${plain(sums.net, units)}`; })];
-    if (data!.length) lines.push("Current goals:", ...data!.map((goal) => `- ${goal.name}: ${plain(savedOf(goal), units)} saved of ${plain(goal.target_amount, units)}${goal.target_date ? `, deadline ${goal.target_date}` : ""}`));
-    return { purpose: "goals", title: "پیشنهاد هدف", system: PROMPTS.goals, input: lines.join("\n") };
-  };
   return <>
-    <PageHeader title="هدف‌ها" description="برای چیزی که می‌خواهی، قدم‌به‌قدم پس‌انداز کن">{data && ready && <AskAiButton label="پیشنهاد هدف" build={question} />}<AppButton icon="plus" disabled={!ready} onClick={() => setDialog("new")}>هدف تازه</AppButton></PageHeader>
+    <PageHeader title="هدف‌ها" description="برای چیزی که می‌خواهی، قدم‌به‌قدم پس‌انداز کن">{data && ready && <AskAiButton label="پیشنهاد هدف" question={{ task: "goals", title: "پیشنهاد هدف", sends: "جمع درآمد و هزینهٔ شش ماه اخیر و مبلغ و مهلت هدف‌هایت، بدون اسمشان." }} />}<AppButton icon="plus" disabled={!ready} onClick={() => setDialog("new")}>هدف تازه</AppButton></PageHeader>
     {!data || !ready ? <Loading shape="tiles" error={error} retry={reload} /> : !data.length ? <Card><EmptyState icon="target" title="هنوز هدفی نداری"><p>سفر، پیش‌پرداخت خانه یا یک پس‌انداز اضطراری؛ مبلغش را بنویس و شروع کن.</p></EmptyState></Card> : <div className="tiles">{data.map((goal) => { const saved = savedOf(goal); const share = saved / goal.target_amount * 100; const due = goal.target_date && share < 100 ? dueState(goal.target_date) : null; return <article className="card tile tile--tint" style={{ "--tint": swatch(goal.color) } as React.CSSProperties} key={goal.id}>
       <span className="tile__head"><Ring value={share} color={swatch(goal.color)} icon={goalIcon(goal)} /><strong>{goal.name}</strong><small>{percent.format(Math.floor(share))}٪</small></span>
       <span className="tile__line"><b><Money amount={saved} compact /></b><small>از <Money amount={goal.target_amount} compact /></small></span>

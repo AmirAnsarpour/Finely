@@ -63,9 +63,9 @@ const put = (account) => A.ev(`const uid='${uid}';const row={id:'${lost}',user_i
 const card = sql(`select id from finely.accounts where user_id='${uid}' and name='کارت بانکی'`);
 sql(`insert into finely.transactions(id,user_id,account_id,transaction_type,amount,occurred_on,note) values('${lost}','${uid}','${card}','expense',70000,'2026-12-20','گم‌شده')`);
 await put(card);
-await A.until("document.querySelector('.outbox')");
-await A.click("الان بفرست");
-await A.until("!document.querySelector('.outbox')");
+// The app may send it by itself before the button is there.
+await A.ev("[...document.querySelectorAll('.outbox button')].find(b=>b.innerText.trim().startsWith('الان بفرست'))?.click()");
+await A.until(`!localStorage.getItem('finely.outbox.${uid}')&&!document.querySelector('.outbox')`);
 ok("sending twice adds nothing twice", count() === "3/2170000", count());
 // An account that was deleted elsewhere: it is said, and the entry stays until the person decides.
 sql(`delete from finely.transactions where id='${lost}'`);

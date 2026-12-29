@@ -39,7 +39,7 @@ const loadPlans = async () => { const [goals, installments, investments, rules, 
 const percent = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 0 });
 /** The transactions of this month and the last one: the daily lines need them, everything older comes as sums. */
 const loadOverview = perCalendar(async (calendar) => {
-  const [book, budgets, rows, latest, layout, name, plans, reserve] = await Promise.all([readBook(calendar), loadBudgets(), loadTransactions({ from: monthStart(shiftMonth(monthKey(today(), calendar), -1), calendar) }), loadRecent(), loadLayout(), loadName().catch(() => undefined), loadPlans(), loadReserve().catch(() => 0)]);
+  const [book, budgets, rows, latest, layout, name, plans, reserve] = await Promise.all([readBook(calendar), loadBudgets(), loadTransactions({ from: monthStart(shiftMonth(monthKey(today(), calendar), -1), calendar) }), loadRecent(), loadLayout(), loadName().catch(() => undefined), loadPlans(), loadReserve().catch(() => ({ amount: 0, until: null }))]);
   return { book, budgets, rows, latest, layout, name, plans, reserve };
 });
 type Data = Awaited<ReturnType<(typeof loadOverview)["jalali"]>>;
@@ -95,7 +95,7 @@ function Overview({ book, budgets, rows, latest, layout, plans, reserve, onAdd }
     recent: <Card title="تراکنش‌های اخیر" aside={<Link href="/app/transactions">همه</Link>} className="card--list">
         {latest.length ? latest.map((row) => <RecentRow key={row.id} row={row} text={describe(row, accounts, categories)} />) : <EmptyState icon="list" title="هنوز چیزی ثبت نشده"><p>با اولین تراکنش، تصویر مالی‌ات اینجا شکل می‌گیرد.</p><AppButton icon="plus" onClick={onAdd}>ثبت اولین تراکنش</AppButton></EmptyState>}
       </Card>,
-    spend: breakdown.length > 0 && <Card title="خرج این ماه" aside={<Link href="/app/reports">گزارش</Link>}><SpendDonut items={breakdown} /></Card>,
+    spend: breakdown.length > 0 && <Card title="خرج این ماه" aside={<Link href="/app/reports">گزارش</Link>}><SpendDonut items={breakdown} from={monthStart(month, calendar)} /></Card>,
     accounts: <Card title="حساب‌ها" aside={<Link href="/app/accounts">مدیریت</Link>} className="card--list">
         {active(book.accounts).map((account) => <div className="row" key={account.id}><Badge icon={accountIcon(account.account_type)} color={swatch(account.color)} /><span className="row__text"><strong>{account.name}</strong><small>{ACCOUNT_TYPES[account.account_type]}</small></span><b><Money amount={byAccount.get(account.id) ?? 0} /></b></div>)}
         {!active(book.accounts).length && <p className="hint">هنوز حسابی نساخته‌ای.</p>}
@@ -107,16 +107,17 @@ function Overview({ book, budgets, rows, latest, layout, plans, reserve, onAdd }
     goals: plans && <GoalsCard goals={plans.goals} />,
   };
 
-  // One column puts the side below everything, so the latest transactions move up, unless the user has arranged the cards.
-  const phone = usePhone(); const main = phone && layout.main.join() === DEFAULT_LAYOUT.main.join() ? [...["pending", "review", "insights", "recent"] as CardId[], ...layout.main.filter((id) => !["pending", "review", "insights", "recent"].includes(id))] : layout.main;
+  // One column puts the side below everything, so the accounts and the latest transactions move up, unless the user has arranged the cards.
+  const first: CardId[] = ["pending", "accounts", "review", "insights", "recent"]; const moved = usePhone() && layout.main.join() === DEFAULT_LAYOUT.main.join() && layout.side.join() === DEFAULT_LAYOUT.side.join();
+  const main = moved ? [...first, ...layout.main.filter((id) => !first.includes(id))] : layout.main; const side = moved ? layout.side.filter((id) => !first.includes(id)) : layout.side;
 
   return <div className="overview">
-    <DailyHero book={book} rules={plans.rules} reserve={reserve} total={total} day={daily(book, { rules: plans.rules ?? [], installments: plans.installments, people: plans.people ?? [], cheques: plans.cheques }, rows, calendar, reserve)}>
-      <dl><div><dt><Icon name="wallet" size={15} />موجودی کل</dt><dd><Money amount={total} compact /></dd></div><div><dt><Icon name="down" size={15} />درآمد {monthLabel(month, calendar)}</dt><dd><Money amount={sums.income} compact /><Delta now={sums.income} before={soFar.income} /></dd></div><div><dt><Icon name="up" size={15} />هزینه</dt><dd><Money amount={sums.expense} compact /><Delta now={sums.expense} before={soFar.expense} /></dd></div><div><dt><Icon name="coins" size={15} />باقی‌ماندهٔ ماه</dt><dd><Money amount={sums.net} compact />{sums.income > 0 && <small className="delta">{percent.format(sums.net / sums.income * 100)}٪ درآمد</small>}</dd></div></dl>
+    <DailyHero book={book} rules={plans.rules} reserve={reserve} total={total} day={daily(book, { rules: plans.rules ?? [], installments: plans.installments, people: plans.people ?? [], cheques: plans.cheques }, rows, calendar, reserve.amount)}>
+      <dl><div><dt><Icon name="down" size={15} />درآمد {monthLabel(month, calendar)}</dt><dd><Money amount={sums.income} compact /><Delta now={sums.income} before={soFar.income} /></dd></div><div><dt><Icon name="up" size={15} />هزینه</dt><dd><Money amount={sums.expense} compact /><Delta now={sums.expense} before={soFar.expense} /></dd></div><div><dt><Icon name="coins" size={15} />باقی‌ماندهٔ ماه</dt><dd><Money amount={sums.net} compact />{sums.income > 0 && <small className="delta">{percent.format(sums.net / sums.income * 100)}٪ درآمد</small>}</dd></div></dl>
     </DailyHero>
     {holdings && <NetWorth worth={netWorth(book, holdings, prices ?? {})} />}
     <div className="overview__main">{main.map((id) => <Fragment key={id}>{cards[id]}</Fragment>)}</div>
-    <div className="overview__side">{layout.side.map((id) => <Fragment key={id}>{cards[id]}</Fragment>)}</div>
+    <div className="overview__side">{side.map((id) => <Fragment key={id}>{cards[id]}</Fragment>)}</div>
     {review && <MonthReview book={book} month={before} onClose={() => setReview(false)} />}
   </div>;
 }

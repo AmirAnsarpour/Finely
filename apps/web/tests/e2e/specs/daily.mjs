@@ -18,8 +18,8 @@ const uid = sql(`select id from auth.users where email='${email}'`);
 ok("the first page asks for a balance and a salary", sql(`select (select opening_balance from finely.accounts where user_id='${uid}' and name='کارت بانکی')||'/'||(select amount||'/'||auto from finely.recurring_transactions where user_id='${uid}')`) === "100000000/300000000/false");
 sql(`update finely.recurring_transactions set start_on=current_date+10,next_on=current_date+10 where user_id='${uid}'`);
 await A.go("/app");
-await A.until("document.querySelector('.hero-card--daily strong .sr-only')");
-const number = () => A.ev("return document.querySelector('.hero-card--daily strong .sr-only').textContent.replace(/[^۰-۹]/g,'').replace(/[۰-۹]/g,d=>d.charCodeAt(0)-1776)");
+await A.until("document.querySelector('.hero__today strong .sr-only')");
+const number = () => A.ev("return document.querySelector('.hero__today strong .sr-only').textContent.replace(/[^۰-۹]/g,'').replace(/[۰-۹]/g,d=>d.charCodeAt(0)-1776)");
 // 10 million over ten days, or 40 million over the time to the second salary, whichever is less.
 const fair = Math.round(Math.min(10_000_000 / 10, 1e12));
 ok("one number for today", Math.abs(Number(await number()) - fair) <= 100_000 && Number(await number()) > 0, await number());
@@ -29,7 +29,7 @@ await A.click("ثبت تراکنش");
 await A.fill("مبلغ", "200000");
 await A.click("ثبت تراکنش");
 await A.closed();
-await A.until(`document.querySelector('.hero-card--daily strong .sr-only').textContent.replace(/[^۰-۹]/g,'').replace(/[۰-۹]/g,d=>d.charCodeAt(0)-1776)==='${first - 200000}'`, "today's number falls by what was spent");
+await A.until(`document.querySelector('.hero__today strong .sr-only').textContent.replace(/[^۰-۹]/g,'').replace(/[۰-۹]/g,d=>d.charCodeAt(0)-1776)==='${first - 200000}'`, "today's number falls by what was spent");
 ok("spending lowers it by exactly that much", true);
 
 await A.click("این را بخرم؟");
@@ -56,10 +56,10 @@ await A.click("درستش کن");
 await A.closed();
 await A.until("document.querySelector('.toast')");
 ok("days of silence become one entry", sql(`select amount||'/'||note||'/'||tags[1] from finely.transactions where user_id='${uid}' and note like 'خرج‌های%'`) === "18000000/خرج‌های ثبت‌نشده/ثبت‌نشده", sql(`select amount,note from finely.transactions where user_id='${uid}'`));
-await A.until("document.querySelector('.hero-card').innerText.includes('۸ میلیون')");
+await A.until("document.querySelector('.hero-card').innerText.includes('۸٬۰۰۰٬۰۰۰')");
 ok("today does not look like a spree", !(await A.text()).includes("سهم امروزت تمام شد"));
 await A.ev("[...document.querySelectorAll('.toast button')].find(b=>b.innerText.includes('برگردان')).click()");
-await A.until("document.querySelector('.hero-card').innerText.includes('۹٫۸ میلیون')");
+await A.until("document.querySelector('.hero-card').innerText.includes('۹٬۸۰۰٬۰۰۰')");
 ok("and can be taken back", true);
 
 // The next message is recognised, and brings the forgotten spending with it.
@@ -73,9 +73,10 @@ await A.click("ثبت تراکنش");
 await A.closed();
 ok("one message settles the account", sql(`select string_agg(amount::text,',' order by amount) from finely.transactions where user_id='${uid}'`) === "2000000,3000000,5000000", sql(`select string_agg(amount::text,',' order by amount) from finely.transactions where user_id='${uid}'`));
 
-await A.click("حقوق و پس‌انداز");
-await A.fill("چقدرش را", "8500000");
-await A.click("ذخیره");
+await A.click("کنار بگذار");
+await A.fill("چقدر خرج نشود", "8500000");
+await A.click("همیشه");
+await A.ev("document.querySelector('dialog[open] form').requestSubmit()");
 await A.closed();
 await sl(400);
 ok("savings are kept out", sql(`select reserve from finely.user_settings where user_id='${uid}'`) === "85000000" && Number(await number()) < first / 2, await number());

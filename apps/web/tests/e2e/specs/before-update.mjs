@@ -14,7 +14,7 @@ const A = await browser("old", 9571);
 await A.signup("old@x.io");
 const uid = sql("select id from auth.users where email='old@x.io'");
 sql(`insert into finely.transactions(user_id,transaction_type,amount,occurred_on,account_id,category_id,note) select '${uid}','expense',1000000+g,current_date-g,(select id from finely.accounts where user_id='${uid}' order by name limit 1),(select id from finely.categories where user_id='${uid}' and category_type='expense' order by name limit 1),'خرج '||g from generate_series(0,69) g`);
-for (const page of ["/app", "/app/transactions", "/app/accounts", "/app/categories", "/app/budgets", "/app/reports", "/app/goals", "/app/installments", "/app/investments", "/app/insights", "/app/profile"]) {
+for (const page of ["/app", "/app/transactions", "/app/accounts", "/app/categories", "/app/budgets", "/app/reports", "/app/goals", "/app/installments", "/app/investments", "/app/profile"]) {
   await A.go(page);
   await sl(500);
   const text = await A.text();

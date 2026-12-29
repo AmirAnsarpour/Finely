@@ -173,3 +173,16 @@ test("a phone can only add to the inbox of the one who gave it the key", () => {
   server(`select count(finely.finely_receive('${key}', gen_random_uuid(), 'expense', g, '2026-12-26', null, null)) from generate_series(1, 320) g`); expect(Number(as(user, "select count(*) from finely.inbox"))).toBeLessThanOrEqual(301);
   const fresh = as(user, "select finely.finely_new_inbox_key()"); expect(server(send(key, randomUUID()))).toBe("f"); as(user, `delete from finely.inbox_keys where user_id = '${user.id}'`); expect(server(send(fresh, randomUUID()))).toBe("f");
 });
+
+test("only the server reaches the AI connection and its counts", () => {
+  psql("insert into finely.ai_settings(provider, model, secret) values ('custom', 'm', 'sealed')");
+  for (const call of ["select * from finely.ai_settings", "select secret from finely.ai_settings", "update finely.ai_settings set per_person = 9999", "insert into finely.ai_settings(provider, model) values ('custom', 'x')", "delete from finely.ai_settings", "select * from finely.ai_usage", "delete from finely.ai_usage", `select finely.finely_ai_log('${sara.id}', 'x', 1, 1)`, "select finely.finely_ai_report()"]) expect(refused(sara, call)).toContain("permission denied");
+  expect(server("select secret from finely.ai_settings")).toBe("sealed"); expect(() => server("insert into finely.ai_settings(id, provider, model) values (false, 'custom', 'x')")).toThrow("check constraint"); expect(JSON.stringify(json(sara, "finely.finely_start(array['2026-01-01']::date[], '2026-02-01')"))).not.toContain("sealed");
+  server(`select finely.finely_ai_log('${sara.id}', 'guess', 3, 4); select finely.finely_ai_log('${sara.id}', 'guess', 3, 4); select finely.finely_ai_log('${ali.id}', 'guess', 1, 1)`);
+  expect(JSON.parse(server("select finely.finely_ai_report()"))).toEqual([{ task: "guess", count: 3, people: 2, input: 7, output: 9 }]); psql("delete from finely.ai_settings; delete from finely.ai_usage");
+});
+
+test("a reserve with a day, the chosen tab and the AI switch come with the shared answer", () => {
+  const user = person("انتخاب"); as(user, `insert into finely.user_settings(user_id, reserve, reserve_until, quick_tab, ai) values ('${user.id}', 9, '2027-01-20', 'cheques', false)`);
+  expect(json(user, "finely.finely_start(array['2026-01-01']::date[], '2026-02-01')").settings).toMatchObject({ reserve: 9, reserve_until: "2027-01-20", quick_tab: "cheques", ai: false }); expect(refused(user, "update finely.user_settings set quick_tab = '../x'")).toContain("check constraint");
+});

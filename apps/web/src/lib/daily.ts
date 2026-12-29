@@ -18,9 +18,12 @@ export type Daily = {
   events: Expected[]; until: string;
 };
 
+/** Everything in the accounts that can be spent. A credit card is not money. */
+function spendable(book: Book) { const { byAccount } = balances(book); return active(book.accounts).reduce((sum, item) => item.account_type === "credit" ? sum : sum + byAccount.get(item.id)!, book.unassigned); }
+
 /** Money that has not arrived is not counted: neither a late salary, nor what other people owe, nor a cheque that is not cleared. */
 export function daily(book: Book, plans: Plans, rows: Transaction[], calendar: Calendar, reserve: number, now = today()): Daily {
-  const { byAccount } = balances(book); const money = active(book.accounts).reduce((sum, item) => item.account_type === "credit" ? sum : sum + byAccount.get(item.id)!, book.unassigned) - reserve;
+  const money = spendable(book) - reserve;
   const incomes = plans.rules.filter((rule) => rule.transaction_type === "income" && !rule.paused && !isOver(rule)); const month = monthKey(now, calendar); const end = monthEnd(month, calendar);
   // With a known income the view goes well past it: a salary that rent eats the next day must not look like plenty.
   const until = incomes.length ? shiftDay(now, 45) : end < shiftDay(now, 7) ? monthEnd(shiftMonth(month, 1), calendar) : end;
@@ -38,6 +41,12 @@ function steady(money: number, events: Expected[], now: string, until: string, f
     if (count) { const rate = left / count; if (rate < best.rate) best = { rate, day: date }; } else if (left < 0) best = { rate: left, day: date };
   }
   return Number.isFinite(best.rate) ? best : { rate: left, day: until };
+}
+
+/** How much of the money kept aside an expense would use up. `old` is the transaction it replaces. */
+export function fromKept(book: Book, accountId: string, amount: number, kept: number, old?: Transaction) {
+  if (!kept || book.accounts.find((item) => item.id === accountId)?.account_type === "credit") return 0; const before = spendable(book); const now = before + (old?.transaction_type === "expense" ? Number(old.amount) : 0) - amount;
+  return now >= Math.min(kept, before) ? 0 : Math.min(amount, kept - now);
 }
 
 export type Verdict = { ok: boolean; /** Per day from tomorrow, before and after. */ before: number; after: number; short: { date: string; amount: number } | null; /** The first later day on which it fits. */ from: string | null; /** Days of salary. */ work: number | null };

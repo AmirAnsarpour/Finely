@@ -8,18 +8,50 @@ export { dataChanged };
 
 // The last answer of each loader, so going back to a page shows it at once instead of flashing a skeleton. Signing out reloads the page and empties it.
 const lastAnswers = new WeakMap<() => Promise<unknown>, unknown>();
+const never = () => () => {};
+/** True only while a component takes over the server's HTML, which knows no answers yet. Another part of the page may have one already. */
+const useTakingOver = () => useSyncExternalStore(never, () => false, () => true);
 /** `load` must keep its identity between renders. Old data stays on screen while the same loader runs again; with `keep`, also while a different one runs. */
 export function useQuery<T>(load: () => Promise<T>, { keep = false } = {}) {
   const [state, setState] = useState<{ load: () => Promise<T>; data?: T; error?: string }>(() => ({ load, data: lastAnswers.get(load) as T | undefined }));
-  const [version, setVersion] = useState(0);
+  const [version, setVersion] = useState(0); const takingOver = useTakingOver();
   useEffect(() => {
     let live = true;
     load().then((data) => { if (live) { lastAnswers.set(load, data); setState({ load, data }); } }, (error) => { if (live) setState((old) => ({ load, data: old.load === load || keep ? old.data : undefined, error: errorMessage(error) })); });
     return () => { live = false; };
   }, [load, version, keep]);
   useEffect(() => { const refresh = () => setVersion((value) => value + 1); window.addEventListener("finely:changed", refresh); return () => window.removeEventListener("finely:changed", refresh); }, []);
-  const current = state.load === load; const data = current || keep ? state.data : lastAnswers.get(load) as T | undefined;
+  const current = state.load === load; const data = takingOver ? undefined : current || keep ? state.data : lastAnswers.get(load) as T | undefined;
   return { data, error: current ? state.error : undefined, stale: !current, reload: dataChanged };
+}
+
+export const isStill = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const GLIDE = { duration: 280, easing: "cubic-bezier(.3, .8, .3, 1)" };
+/** A window that gets taller or shorter does so gradually. Whoever moves it another way writes the height it ends with in the answer, and names the animation "settle". */
+export function useSmoothHeight(ref: RefObject<HTMLDialogElement | null>) {
+  const known = useRef(0);
+  useEffect(() => {
+    const dialog = ref.current!; const opened = performance.now(); known.current = dialog.offsetHeight; let moving: Animation | null = null;
+    const size = new ResizeObserver(() => {
+      if (dialog.getAnimations().some((item) => item.id === "settle")) return;
+      const from = moving ? dialog.getBoundingClientRect().height : known.current; moving?.cancel(); moving = null; const to = dialog.offsetHeight; known.current = to;
+      // Not while it is still opening, and not for the keyboard, which has to be made room for at once.
+      if (Math.abs(to - from) < 2 || performance.now() - opened < 400 || isStill() || dialog.style.getPropertyValue("--room") || dialog.hasAttribute("data-tight")) return;
+      dialog.style.overflow = "hidden"; const mine = moving = dialog.animate([{ height: `${from}px` }, { height: `${to}px` }], GLIDE);
+      mine.onfinish = mine.oncancel = () => { if (moving === mine || !moving) { dialog.style.overflow = ""; moving = null; } };
+    });
+    size.observe(dialog.firstElementChild!); return () => size.disconnect();
+  }, [ref]);
+  return known;
+}
+/** When the parts of a form come and go, the others glide to their new place and the new ones fade in. `change` says when. */
+export function useGlide(ref: RefObject<HTMLElement | null>, change: string) {
+  const old = useRef<{ change: string; tops: Map<Element, number> } | null>(null);
+  useLayoutEffect(() => {
+    const parts = ([...ref.current?.children ?? []] as HTMLElement[]).filter((part) => getComputedStyle(part).position !== "sticky"); const tops = new Map(parts.map((part) => [part as Element, part.offsetTop])); const before = old.current; old.current = { change, tops };
+    if (!before || before.change === change || isStill()) return;
+    for (const part of parts) { const top = before.tops.get(part); if (top === undefined) part.animate([{ opacity: 0 }, { opacity: 1 }], GLIDE); else if (top !== part.offsetTop) part.animate([{ transform: `translateY(${top - part.offsetTop}px)` }, { transform: "none" }], GLIDE); }
+  });
 }
 
 const PHONE = "(max-width: 620px)";

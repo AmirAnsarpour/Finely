@@ -1,6 +1,8 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import Link from "next/link";
+import { useAiState } from "@/components/ai-parts";
 import { Backup } from "@/components/backup-card";
 import { CURRENCY_OPTIONS, toCurrencyCode, useCurrency, type Settings } from "@/components/currency-provider";
 import { Card, Loading, PageHeader } from "@/components/panel";
@@ -33,10 +35,10 @@ export function SettingsForm() {
 
 /** Every choice applies and is saved at once. */
 function Preferences() {
-  const { code, calendar, week, update } = useCurrency(); const { error, run } = useAction(); const theme = useSyncExternalStore(watchTheme, currentTheme, () => "system" as const);
+  const { code, calendar, week, ai, update } = useCurrency(); const state = useAiState(); const { error, run } = useAction(); const theme = useSyncExternalStore(watchTheme, currentTheme, () => "system" as const);
   const change = (next: Partial<Settings>) => {
-    const old = { code, calendar, week }; const all = { ...old, ...next }; update(all); rememberCalendar(all.calendar);
-    void run(async () => { try { await saveSettings({ currency_code: all.code, calendar_type: all.calendar, week_start_day: all.week }); } catch (reason) { update(old); rememberCalendar(old.calendar); throw reason; } });
+    const old = { code, calendar, week, ai }; const all = { ...old, ...next }; update(all); rememberCalendar(all.calendar);
+    void run(async () => { try { await saveSettings({ currency_code: all.code, calendar_type: all.calendar, week_start_day: all.week, ...(next.ai === undefined ? {} : { ai: next.ai }) }); } catch (reason) { update(old); rememberCalendar(old.calendar); throw reason; } });
   };
   return <Card title="نمایش"><div className="form">
     <div className="field field--wide"><span>تم</span><Segmented<ThemeChoice> label="تم" value={theme} onChange={(value) => { if (value !== theme) void run(() => switchTheme(value)); }} options={[["light", "روشن"], ["dark", "تیره"], ["black", "سیاه"], ["system", "مثل سیستم"]]} /></div>
@@ -44,6 +46,8 @@ function Preferences() {
     <Field label="واحد پول"><AppSelect value={code} onValueChange={(value) => change({ code: toCurrencyCode(value) })} options={CURRENCY_OPTIONS} /></Field>
     <Field label="تقویم"><AppSelect value={calendar} onValueChange={(value) => change({ calendar: value === "gregorian" ? "gregorian" : "jalali" })} options={[{ value: "jalali", label: "شمسی" }, { value: "gregorian", label: "میلادی" }]} /></Field>
     <Field label="شروع هفته"><AppSelect value={String(week)} onValueChange={(value) => change({ week: Number(value) })} options={[{ value: "6", label: "شنبه" }, { value: "0", label: "یکشنبه" }, { value: "1", label: "دوشنبه" }]} /></Field></div>
+    {state?.on && <label className="check"><input type="checkbox" checked={ai} onChange={(event) => change({ ai: event.target.checked })} />کمک هوش مصنوعی</label>}
+    {state?.on && <p className="hint field--wide">حدس دسته، ثبت با یک جمله، و پیشنهاد بودجه و هدف. <Link href="/privacy">چه چیزی فرستاده می‌شود؟</Link></p>}
     {error && <p className="message is-error" role="alert">{error}</p>}
   </div></Card>;
 }

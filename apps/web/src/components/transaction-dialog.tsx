@@ -3,19 +3,20 @@
 import { FormEvent, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { DateField } from "@/components/app-date-picker";
-import { useAiConfig, useUnits } from "@/components/ai-parts";
+import { useAi } from "@/components/ai-parts";
 import { useCurrency } from "@/components/currency-provider";
 import { Icon } from "@/components/icons";
 import { Badge, Dialog, EmptyState, Loading, Money } from "@/components/panel";
 import { AppAmountInput, AppButton, AppInput, AppSelect, DeleteButton, Field, Segmented, TagInput } from "@/components/ui-controls";
 import { createClient } from "@/lib/supabase/client";
-import { askAi, parseQuickAdd, PROMPTS } from "@/lib/ai";
-import { correction } from "@/lib/daily";
+import { askAi } from "@/lib/ai";
+import { correction, fromKept } from "@/lib/daily";
 import { stableId } from "@/lib/ids";
 import { isBusy, must, UserError } from "@/lib/errors";
 import { drop, flush, keep, owner, waitingOf, type Waiting } from "@/lib/outbox";
-import { active, byId, categoryOptions, currentUserId, loadSimilar, loadSplit, NO_CATEGORY, seedDefaults, swatch, TRANSACTION_TYPES, type Book, type Category, type Transaction, type TransactionType } from "@/lib/finance";
-import { useAction, usePhone, useQuery, useSettled } from "@/lib/hooks";
+import { active, categoryOptions, currentUserId, loadSimilar, loadSplit, NO_CATEGORY, seedDefaults, swatch, treeOf, TRANSACTION_TYPES, type Book, type Category, type Transaction, type TransactionType } from "@/lib/finance";
+import { loadReserve } from "@/lib/settings";
+import { useAction, useGlide, usePhone, useQuery, useSettled } from "@/lib/hooks";
 import { categoryIcon } from "@/lib/category-icon";
 import { formatDate, today } from "@/lib/dates";
 import { dueDates, FREQUENCIES, loadRecurring, MAX_PAST, nextAfter, record, recordDue, saveRule, TOO_OLD, type Frequency, type Pending, type Recurring } from "@/lib/recurring";
@@ -54,14 +55,14 @@ function SplitForm({ split, ...props }: Props & { split: string }) {
 }
 
 function TransactionForm({ book, initial, siblings, pending, arrival, text: shared, onClose, onSaved }: Props) {
-  const { calendar, label, format, toInput, toStorage } = useCurrency(); const { busy, error, run, clear } = useAction(); const units = useUnits(); const ai = useAiConfig();
+  const { calendar, label, toInput, toStorage } = useCurrency(); const { busy, error, run, clear } = useAction(); const ai = useAi();
   const phone = usePhone(); const [reading, setReading] = useState(Boolean(shared)); const [more, setMore] = useState(Boolean((initial ?? pending?.rule)?.tags.length));
   const seed = initial ?? (pending && { ...pending.rule, occurred_on: pending.date }); const fresh = !seed; const { data: rules } = useQuery(loadRecurring); const [repeat, setRepeat] = useState<Frequency | "">(""); const [ruleId] = useState(() => arrival?.id ?? crypto.randomUUID()); const given = seed ?? arrival;
   const [type, setType] = useState<TransactionType>(given?.transaction_type ?? "expense");
   const [amount, setAmount] = useState(given ? toInput(given.amount) : "");
   const [date, setDate] = useState(given?.occurred_on ?? today());
   const [note, setNote] = useState(seed?.note ?? "");
-  const [tags, setTags] = useState(seed?.tags ?? []); const [short, setShort] = useState<{ key: string; name: string; available: number } | null>(null);
+  const [tags, setTags] = useState(seed?.tags ?? []); const [short, setShort] = useState<{ key: string; /** Set when the account itself has too little. */ name?: string; amount: number } | null>(null); const { data: reserve } = useQuery(loadReserve);
   const tagList = useMemo(() => knownTags(book), [book]);
   const [sms, setSms] = useState<{ /** Kept exact: the field may show it rounded. */ amount: number; account: string | null; known: boolean; balance: number | null; date: string } | null>(() => arrival ? { amount: arrival.amount, account: arrival.account, known: Boolean(knownAccount(book, arrival.account)), balance: arrival.balance, date: arrival.occurred_on } : null); const [settle, setSettle] = useState(true);
   // An archived account or category stays selectable only on the transaction that already uses it.
@@ -89,17 +90,16 @@ function TransactionForm({ book, initial, siblings, pending, arrival, text: shar
     return () => { live = false; };
   }, [written, type, fresh]);
   const answered = similar?.note === note.trim() && similar.type === type; const past = answered ? similar.id : null;
-  const [guess, setGuess] = useState<{ note: string; id: string } | null>(null); const names = categories.map((item) => item.name).join(", ");
+  const [guess, setGuess] = useState<{ note: string; id: string } | null>(null);
   // The model is only asked when this user's own history has no answer, and only gets the note and the category names.
   useEffect(() => {
-    const text = note.trim(); if (!ai || !fresh || !answered || past || type === "transfer" || text.length < 4 || !names) return;
+    const text = note.trim(); if (!ai || !fresh || !answered || past || type === "transfer" || text.length < 4) return;
     const control = new AbortController();
-    const timer = setTimeout(() => void askAi("guess", PROMPTS.pickCategory, `Categories: ${names}\nNote: "${text}"`, undefined, control.signal).then((reply) => {
-      const id = book.categories.find((item) => item.category_type === type && !item.archived_at && item.name === reply.trim().replace(/^["«]|["»]$/g, ""))?.id;
+    const timer = setTimeout(() => void askAi("guess", { type, note: text }, control.signal).then(({ id }) => {
       if (id && !control.signal.aborted) setGuess({ note: text, id });
     }, () => { /* only a hint */ }), 400);
     return () => { clearTimeout(timer); control.abort(); };
-  }, [ai, fresh, answered, past, type, note, names, book.categories]);
+  }, [ai, fresh, answered, past, type, note]);
   const suggested = categories.find((item) => item.id === (past ?? (guess?.note === note.trim() ? guess.id : null)) && item.id !== categoryId);
 
   function submit(event: FormEvent) {
@@ -114,9 +114,9 @@ function TransactionForm({ book, initial, siblings, pending, arrival, text: shar
       if (parts.some((part) => !(partOf(part) > 0))) throw new UserError("مبلغ هر بخش را بنویس، یا آن بخش را بردار.");
       if (parts.length && rest <= 0) throw new UserError("جمع بخش‌ها از کل مبلغ کمتر نیست. چیزی برای دستهٔ اول نمی‌ماند.");
       const values = { transaction_type: type, amount: value, occurred_on: date, account_id: accountId, to_account_id: transfer ? toAccountId : null, category_id: transfer ? null : categoryId || null, note: note.trim(), tags };
-      const lacking = type === "income" ? null : balanceAfter(book, accountId, value, initial); const key = `${accountId}/${value}`;
+      const lacking = type === "income" ? null : balanceAfter(book, accountId, value, initial); const key = `${accountId}/${value}`; const touched = type === "expense" && !lacking && reserve ? fromKept(book, accountId, value, reserve.amount, initial) : 0;
       // Asked once per account and amount; the recorded balance can simply be out of date, so it never blocks for good.
-      if (lacking && short?.key !== key) { setShort({ key, name: accounts.find((item) => item.id === accountId)!.name, available: lacking.available }); return; }
+      if ((lacking || touched) && short?.key !== key) { setShort(lacking ? { key, name: accounts.find((item) => item.id === accountId)!.name, amount: lacking.available } : { key, amount: touched }); return; }
       if (pending) await record(pending.rule, [{ ...values, recurring_on: pending.date }]);
       else if (repeat) {
         const { occurred_on, ...shape } = values; const rule: Recurring = { ...shape, id: ruleId, frequency: repeat, calendar_type: calendar, start_on: occurred_on, next_on: occurred_on, end_on: null, auto: true, paused: false };
@@ -154,7 +154,7 @@ function TransactionForm({ book, initial, siblings, pending, arrival, text: shar
     const held = waitingOf(initial!.id); if (held) { drop(held.id); showToast({ text: "تراکنش حذف شد.", undo: async () => keep(held.rows) }); return onClose(); }
     await removeWithUndo(siblings && siblings.length > 1 ? "همهٔ بخش‌های این خرج حذف شد." : "تراکنش حذف شد.", "transactions", (siblings ?? [initial!]).map((row) => row.id)); onClose(); });
 
-  /** A bank message is read right here. Only an ordinary sentence goes to the user's AI service. */
+  /** A bank message is read right here. Only an ordinary sentence goes to the AI helper. */
   async function fillFrom(text: string) {
     if (looksLikeBank(text)) {
       const found = parseBankSms(text, today()); const known = knownAccount(book, found.account);
@@ -162,17 +162,25 @@ function TransactionForm({ book, initial, siblings, pending, arrival, text: shar
       setAmount(toInput(found.amount)); setDate(found.date); if (known) setAccountId(known.id); setSms({ amount: found.amount, account: found.account, known: Boolean(known), balance: found.balance, date: found.date }); return;
     }
     if (!ai) throw new UserError("این متن شبیه پیامک بانک نیست. پیامک واریز یا برداشت را کامل بچسبان.");
-    const found = parseQuickAdd(await askAi("quick-add", PROMPTS.quickAdd(categoriesOf("expense").map((item) => item.name), categoriesOf("income").map((item) => item.name), units, formatDate(today(), "jalali")), text), today()); const list = categoriesOf(found.type);
-    setSms(null); setType(found.type); setCategoryId(list.find((item) => item.name === found.category)?.id ?? firstOf(found.type)); setParts([]); setAmount(found.amount); setDate(found.date); setNote(found.note);
+    const found = await askAi("quick-add", { text }); const list = categoriesOf(found.type);
+    setSms(null); setType(found.type); setCategoryId(list.find((item) => item.id === found.category)?.id ?? firstOf(found.type)); setParts([]); setAmount(found.amount); setDate(found.date); setNote(found.note);
   }
 
+  const form = useRef<HTMLFormElement>(null); const children = categories.filter((item) => item.parent_id === mainOf(categoryId, categories)); const main = mainOf(categoryId, categories);
+  useGlide(form, [type, parts.length, more, reading, repeat, suggested?.id, children.length, Boolean(short), error].join());
   const wide = !phone; const canSplit = book.extended && type !== "transfer" && !pending && !repeat; const canRepeat = fresh && !arrival && rules && !parts.length;
   const addPart = () => setParts((old) => [...old, { id: crypto.randomUUID(), categoryId: "", amount: "" }]);
   const account = <Field label={type === "transfer" ? "از حساب" : "حساب"}><AppSelect value={accountId} onValueChange={(id) => { setAccountId(id); if (sms) setSms({ ...sms, known: true }); }} options={accounts.map((item) => ({ value: item.id, label: item.name }))} /></Field>;
-  const kind = parts.length ? "دستهٔ اول" : "دسته"; const suggestion = suggested && <button type="button" className="suggestion field--wide" onClick={() => setCategoryId(suggested.id)}>دسته را بگذارم «{suggested.name}»؟<b>بگذار</b></button>;
+  const kind = parts.length ? "دستهٔ اول" : "دسته"; const suggestion = suggested && <button type="button" className="suggestion field--wide" onClick={() => setCategoryId(suggested.id)}>دسته را بگذارم «{categoryOptions(categories).find((item) => item.value === suggested.id)?.label}»؟<b>بگذار</b></button>;
+  // On a small phone the subcategories would come up behind the button. Not before the keyboard has gone.
+  const showSubs = () => setTimeout(() => {
+    const list = form.current?.querySelector(".subs"); const footer = form.current?.querySelector(".form__footer"); if (!list || !footer) return;
+    const hidden = list.getBoundingClientRect().bottom + 12 - footer.getBoundingClientRect().top; if (hidden > 0) form.current!.closest("dialog")!.scrollBy({ top: hidden, behavior: "smooth" });
+  }, 520);
   const category = type === "transfer"
     ? <Field label="به حساب"><AppSelect value={targets.some((item) => item.id === toAccountId) ? toAccountId : ""} onValueChange={setToAccountId} options={targets.map((item) => ({ value: item.id, label: item.name }))} placeholder={targets.length ? undefined : "حساب دیگری نداری"} /></Field>
-    : phone ? <CategoryPicker label={kind} split={parts.length > 0} value={categoryId} onChange={setCategoryId} categories={categories} /> : <Field label={kind}><AppSelect value={categoryId} onValueChange={setCategoryId} options={categoryOptions(categories)} placeholder="بدون دسته" /></Field>;
+    : phone ? <CategoryPicker key={type} label={kind} split={parts.length > 0} value={categoryId} onChange={(id) => { setCategoryId(id); showSubs(); }} categories={categories} /> : <Field label={kind}><AppSelect value={categoryId} onValueChange={setCategoryId} options={categoryOptions(categories)} placeholder="بدون دسته" /></Field>;
+  const subs = type !== "transfer" && children.length > 0 && <div className="subs field--wide" role="group" aria-label="زیردسته">{[{ id: main, name: "بدون زیردسته" }, ...children].map((item) => <button type="button" className="chip" key={item.id} aria-pressed={item.id === categoryId} onClick={() => setCategoryId(item.id)}>{item.name}</button>)}</div>;
   const split = canSplit && (wide || parts.length > 0) && <div className="split field--wide">
       {parts.length > 0 && <p className={rest <= 0 && value > 0 ? "is-negative" : ""}><span>سهم «{categories.find((item) => item.id === categoryId)?.name ?? NO_CATEGORY}»</span><b><Money amount={Math.max(0, rest)} /></b></p>}
       {parts.map((part, index) => { const change = (next: Partial<Part>) => { clear(); setParts((old) => old.map((item) => item.id === part.id ? { ...item, ...next } : item)); }; return <div key={part.id} className="split__part"><AppSelect aria-label={`دستهٔ بخش ${fa.format(index + 2)}`} value={part.categoryId} onValueChange={(id) => change({ categoryId: id })} options={categoryOptions(categories)} placeholder="بدون دسته" /><AppAmountInput aria-label={`مبلغ بخش ${fa.format(index + 2)} (${label})`} value={part.amount} onValueChange={(text) => change({ amount: text })} placeholder="مبلغ" /><button type="button" className="icon-button" aria-label={`برداشتن بخش ${fa.format(index + 2)}`} onClick={() => { clear(); setParts((old) => old.filter((item) => item.id !== part.id)); }}><Icon name="close" size={16} /></button></div>; })}
@@ -185,13 +193,13 @@ function TransactionForm({ book, initial, siblings, pending, arrival, text: shar
     {canSplit && !parts.length && <button type="button" className="chip" onClick={addPart}><Icon name="budget" size={16} />تقسیم بین چند دسته</button>}
   </div>;
 
-  return <form className="form form--entry" onSubmit={submit}>
-    {fresh && !arrival && (wide || reading) && <SentenceFill ai={Boolean(ai)} shared={shared} focus={phone && !shared} onFill={fillFrom} />}
+  return <form ref={form} className="form form--entry" onSubmit={submit}>
+    {fresh && !arrival && (wide || reading) && <SentenceFill ai={ai} shared={shared} focus={phone && !shared} onFill={fillFrom} />}
     {sms && <p className="message" role="status">از پیامک خوانده شد: {type === "income" ? "واریز" : "برداشت"}، {formatDate(date, calendar)}. {sms.account && !accountFor(sms.account) ? `حساب و دسته را انتخاب کن؛ حساب شمارهٔ …${sms.account.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])} برای دفعهٔ بعد یادم می‌ماند.` : "دسته را انتخاب کن."}</p>}
     {gap && <label className="check field--wide"><input type="checkbox" checked={settle} onChange={(event) => setSettle(event.target.checked)} />{gap.row ? <>طبق پیامک، <Money amount={Math.abs(gap.gap)} /> {gap.gap < 0 ? "خرج" : "واریز"} دیگر هم ثبت نشده. یک‌جا ثبتش کن.</> : <>ماندهٔ اول این حساب را هم از روی پیامک بگذار.</>}</label>}
     <Segmented label="نوع تراکنش" value={type} onChange={changeType} options={types} />
     <Field label={`مبلغ (${label})`} wide><AppAmountInput className="input--hero" value={amount} onValueChange={(text) => { clear(); setAmount(text); }} placeholder="۰" required autoFocus={!initial} /></Field>
-    {phone && type !== "transfer" ? <>{category}{suggestion}{split}{account}</> : <>{account}{category}{split}</>}
+    {phone && type !== "transfer" ? <>{category}{subs}{suggestion}{split}{account}</> : <>{account}{category}{subs}{split}</>}
     <DateField label="تاریخ" wide={phone && type === "transfer"} value={date} onChange={setDate} />
     <Field label="یادداشت (اختیاری)" wide={phone}><AppInput value={note} maxLength={1000} onChange={(event) => setNote(event.target.value)} /></Field>
     {wide && suggestion}
@@ -200,17 +208,19 @@ function TransactionForm({ book, initial, siblings, pending, arrival, text: shar
       {repeat && date && <p className="hint field--wide">نوبت بعدی: {formatDate(nextAfter({ frequency: repeat, calendar_type: calendar, start_on: date }, date), calendar)}. خودش ثبت می‌شود و از صفحهٔ «تکرارشونده‌ها» می‌توانی عوضش کنی.</p>}</>}
     {(wide || more) && <div className="field field--wide"><span>برچسب‌ها (اختیاری)</span><TagInput value={tags} onChange={setTags} known={tagList} /></div>}
     {error && <p className="message is-error" role="alert">{error}</p>}
-    {short && !error && <p className="message is-warning" role="alert">موجودی «{short.name}» {format(short.available)} {label} است و با این تراکنش منفی می‌شود. اگر مطمئنی، دوباره دکمه را بزن.</p>}
+    {short && !error && <p className="message is-warning" role="alert">{short.name ? <>موجودی «{short.name}» <Money amount={short.amount} /> است و با این تراکنش منفی می‌شود.</> : <>با این خرج، <Money amount={short.amount} /> از پولی که کنار گذاشته‌ای هم خرج می‌شود.</>} اگر مطمئنی، دوباره دکمه را بزن.</p>}
     <footer className="form__footer">{initial && <DeleteButton undoable onDelete={remove} disabled={busy} />}<AppButton disabled={busy}>{busy ? "در حال ذخیره…" : short && !error ? "با این حال ذخیره کن" : initial ? "ذخیره تغییرات" : "ثبت تراکنش"}</AppButton></footer>
   </form>;
 }
 
-/** Every category one tap away. Two rows that move sideways, so many of them take no more room than a few. */
+/** The category in the picker that a chosen one belongs to: itself, unless it is a subcategory. */
+const mainOf = (id: string, categories: Category[]) => { const parent = categories.find((item) => item.id === id)?.parent_id; return parent && categories.some((item) => item.id === parent) ? parent : id; };
+/** Every main category one tap away; its subcategories follow under it. Two rows that move sideways, so many of them take no more room than a few. */
 function CategoryPicker({ label, split, value, onChange, categories }: { label: string; /** The first of several, which has to be said. */ split: boolean; value: string; onChange: (id: string) => void; categories: Category[] }) {
-  const strip = useRef<HTMLDivElement>(null); const all = byId(categories);
+  const strip = useRef<HTMLDivElement>(null); const main = mainOf(value, categories);
   // Also when something else chose it, like a bank message or an old transaction.
   useLayoutEffect(() => { const box = strip.current!; const chosen = box.querySelector<HTMLElement>("[aria-pressed=true]"); if (!chosen) return; const [a, b] = [box.getBoundingClientRect(), chosen.getBoundingClientRect()]; if (b.left < a.left || b.right > a.right) box.scrollLeft += (b.left + b.right - a.left - a.right) / 2; }, [value]);
-  return <div className="field field--wide"><span className={split ? undefined : "sr-only"}>{label}</span>{categories.length ? <div ref={strip} className="picker" role="group" aria-label={label}>{categoryOptions(categories).map((option) => { const item = all.get(option.value)!; return <button key={item.id} type="button" aria-label={option.label} aria-pressed={item.id === value} onClick={() => onChange(item.id)}><Badge icon={categoryIcon(item)} color={swatch(item.color)} /><span>{item.name}</span></button>; })}</div> : <p className="hint">هنوز دسته‌ای نساخته‌ای. بدون دسته ثبت می‌شود.</p>}</div>;
+  return <div className="field field--wide"><span className={split ? undefined : "sr-only"}>{label}</span>{categories.length ? <div ref={strip} className="picker" role="group" aria-label={label}>{treeOf(categories).map(({ item }) => <button key={item.id} type="button" aria-label={item.name} aria-pressed={item.id === main} onClick={() => onChange(item.id)}><Badge icon={categoryIcon(item)} color={swatch(item.color)} /><span>{item.name}</span></button>)}</div> : <p className="hint">هنوز دسته‌ای نساخته‌ای. بدون دسته ثبت می‌شود.</p>}</div>;
 }
 
 /** Fills the form from a bank message, or from one sentence if an AI service is connected. It never saves anything itself. */

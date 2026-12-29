@@ -1,44 +1,6 @@
 import { browser, sql, ok, done, sl } from "../lib.mjs";
-import http from "node:http";
 import fs from "node:fs";
 import { execSync } from "node:child_process";
-const seen = [];
-http
-  .createServer((q, r) => {
-    r.setHeader("Access-Control-Allow-Origin", "*");
-    r.setHeader("Access-Control-Allow-Headers", "*");
-    if (q.method === "OPTIONS") return r.end();
-    let b = "";
-    q.on("data", (d) => (b += d)).on("end", () => {
-      if (q.headers.authorization !== "Bearer goodkey7731") {
-        r.statusCode = 401;
-        return r.end("{}");
-      }
-      if (q.url.endsWith("/models")) return r.end(JSON.stringify({ data: [{ id: "m-1" }, { id: "m-2" }] }));
-      const j = JSON.parse(b);
-      seen.push(j);
-      const sys = j.messages[0].content;
-      const out = sys.includes("TYPE|CATEGORY")
-        ? "income|حقوق|2500000|2020-02-01|پاداش"
-        : sys.includes("CategoryName|Amount")
-          ? "خوراک و رستوران|3000000|کمی بالاتر از میانگین\nناشناس|5|x"
-          : sys.includes("exactly one name")
-            ? "خرید روزانه"
-            : "## خلاصه\n- **خوراک** زیاد شده <img src=x onerror=window.__xss=1>\nپایان";
-      r.setHeader("Content-Type", "text/event-stream");
-      const p = out.match(/[\s\S]{1,7}/g);
-      let i = 0;
-      const t = setInterval(() => {
-        if (i < p.length) r.write(`data: ${JSON.stringify({ choices: [{ delta: { content: p[i++] } }] })}\r\n\r\n`);
-        else {
-          r.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 11, completion_tokens: 7 } })}\n\ndata: [DONE]\n\n`);
-          r.end();
-          clearInterval(t);
-        }
-      }, 8);
-    });
-  })
-  .listen(3990);
 const A = await browser("f", 9391);
 const x = "(select id from auth.users where email='f@x.io')";
 const q = (s) => sql(s.replaceAll("$U", x));
@@ -197,100 +159,6 @@ await A.go("/app");
 await A.until("document.querySelector('.networth')");
 t = await A.text();
 ok("net worth + insights", t.includes("دارایی خالص") && t.includes("به چشم می‌آید") && t.includes("از سقف رد شده") && t.includes("قسط «وام»"), t.slice(0, 900));
-// ai
-await A.go("/app/budgets");
-await A.click("پیشنهاد بودجه");
-await A.until("document.querySelector('dialog').innerText.includes('اول یک سرویس')");
-ok("AI features explain how to connect", true);
-await close();
-await A.go("/app/insights");
-await A.fill("سرویس", "سازگار");
-await A.fill("نشانی", "http://localhost:3990/v1");
-await A.fill("کلید API", "bad");
-await A.click("گرفتن فهرست");
-await A.until("document.querySelector('.message.is-error')?.innerText.includes('کلید را نپذیرفت')");
-ok("bad key explained", true);
-await A.fill("کلید API", "goodkey7731");
-await A.click("گرفتن فهرست");
-await A.until(
-  "(document.querySelector('.select__list')||[...document.querySelectorAll('[role=combobox]')].find(e=>e.innerText.trim()==='m-1')?.click(),[...document.querySelectorAll('[role=option]')].some(o=>o.innerText.trim()==='m-2'))",
-);
-await A.click("ذخیره");
-await A.until("document.querySelector('.chat__form')");
-await A.click("تحلیل تازه");
-await A.until("document.querySelector('.analysis__footer')");
-ok(
-  "analysis rendered without markup injection",
-  await A.ev("return document.querySelector('.markdown h3').innerText==='خلاصه'&&!!document.querySelector('.markdown li strong')&&!document.querySelector('.markdown img')&&!window.__xss"),
-);
-const sent = JSON.stringify(seen);
-ok("only category totals were sent", sent.includes("خوراک و رستوران") && !/ناهار اداره|اسنپ|کارت بانکی|سفر/.test(sent));
-await A.click("این ماه کجا");
-await A.until("document.querySelectorAll('.bubble').length===2&&!document.querySelector('[aria-label=توقف]')");
-await A.go("/app/insights");
-ok("chat kept, usage logged", (await A.ev("return document.querySelectorAll('.bubble').length")) === 2 && (await A.text()).includes("مصرف تو"));
-ok(
-  "key never reaches our database or server",
-  !execSync("docker exec finely-test-db pg_dump -a -U postgres", { maxBuffer: 1e9 }).includes("goodkey7731") && (await A.ev("return Object.keys(localStorage).filter(k=>k.startsWith('finely.ai')).length")) >= 3,
-);
-await A.go("/app/transactions");
-await A.click("ثبت تراکنش");
-await type("dialog .sentence textarea", "پاداش گرفتم");
-await A.click("پر کن");
-await A.until("document.querySelector('dialog .input--hero').value==='۲٬۵۰۰٬۰۰۰'");
-ok("sentence fills but does not save", q("select count(*) from finely.transactions where user_id=$U") === "6");
-await close();
-await A.click("ثبت تراکنش");
-await A.fill("یادداشت", "پنیر و ماست");
-await A.until("document.querySelector('dialog .suggestion')||[...document.querySelectorAll('dialog [role=combobox]')].some(s=>s.innerText.trim()==='خرید روزانه')");
-await sl(1200);
-ok("AI category guess asked", JSON.stringify(seen).includes("پنیر و ماست"));
-await close();
-await A.go("/app/budgets");
-await A.click("پیشنهاد بودجه");
-await A.click("پیشنهاد بده");
-await A.click("ثبت سقف‌ها");
-await A.closed();
-ok(
-  "suggested budget applied, unknown name ignored",
-  q("select string_agg(monthly_limit||'/'||rollover,',') from finely.budgets where user_id=$U") === "30000000/true",
-  q("select string_agg(monthly_limit||'/'||rollover,',') from finely.budgets where user_id=$U"),
-);
-// anthropic + google wire formats, stubbed in the page
-for (const [p, sse, host] of [
-  [
-    "Anthropic",
-    [
-      { type: "message_start", message: { usage: { input_tokens: 5 } } },
-      { type: "content_block_delta", delta: { type: "thinking_delta", thinking: "zzz" } },
-      { type: "content_block_delta", delta: { type: "text_delta", text: "سلام کلود" } },
-      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } },
-    ],
-    "api.anthropic.com",
-  ],
-  ["Google", [{ candidates: [{ content: { parts: [{ text: "zzz", thought: true }, { text: "سلام جمنای" }] }, finishReason: "STOP" }] }], "generativelanguage"],
-]) {
-  await A.go("/app/insights");
-  await A.ev(
-    `const f=window.fetch;window.fetch=(u,i)=>String(u).includes('${host}')?(window.__r={u:String(u),h:i.headers,b:i.body},Promise.resolve(new Response(${JSON.stringify(sse.map((e) => "data: " + JSON.stringify(e) + "\r\n\r\n").join(""))}))):f(u,i)`,
-  );
-  await A.click("اتصال");
-  await A.fill("سرویس", p);
-  await A.fill("کلید API", "k");
-  await A.fill("مدل", "mm");
-  await A.click("ذخیره");
-  await A.until("document.querySelector('.chat__form')");
-  await type(".chat__form input", "سلام");
-  await A.ev("document.querySelector('[aria-label=فرستادن]').click()");
-  await A.until("[...document.querySelectorAll('.bubble')].at(-1)?.innerText.startsWith('سلام ')&&!document.querySelector('[aria-label=توقف]')");
-  const r = await A.ev("return window.__r"),
-    last = await A.ev("return [...document.querySelectorAll('.bubble')].at(-1).innerText");
-  ok(
-    p + " format",
-    last.trim() === (p === "Google" ? "سلام جمنای" : "سلام کلود") && !r.u.includes("k&") && (p === "Google" ? r.h["x-goog-api-key"] === "k" : r.h["x-api-key"] === "k" && JSON.parse(r.b).messages[0].role === "user"),
-    JSON.stringify([last, r.u, r.h]),
-  );
-}
 // backup round trip
 await A.go("/app/settings");
 await A.ev("window.__c='';const o=URL.createObjectURL;URL.createObjectURL=b=>{b.text().then(t=>window.__c=t);return o(b)}");
@@ -399,7 +267,7 @@ ok(
   ) === "6/12",
 );
 B.close();
-// black theme, sign out clears key
+// black theme, sign out
 await A.go("/app/settings");
 await A.click("سیاه");
 await A.until("document.documentElement.hasAttribute('data-black')");
@@ -408,7 +276,6 @@ ok("pure black survives reload", (await A.ev("return getComputedStyle(document.b
 await A.until("document.querySelector('.networth')");
 await A.ev("document.querySelector('.sidebar [aria-label=\"خروج از حساب\"]').click()");
 await A.until("location.pathname==='/'");
-ok("sign out removes the key", (await A.ev("return Object.keys(localStorage).some(k=>k.endsWith('.config'))")) === false, await A.ev("return JSON.stringify([location.href,Object.keys(localStorage)])"));
 const m = await A.ev("return (await fetch('/manifest.webmanifest')).json()");
 ok("manifest with add shortcut", m.shortcuts?.[0]?.url === "/app?new=1");
 A.close();

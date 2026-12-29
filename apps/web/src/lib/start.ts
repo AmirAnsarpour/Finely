@@ -15,7 +15,7 @@ import { writes } from "@/lib/supabase/cached-fetch";
 import { createClient } from "@/lib/supabase/client";
 
 type Answer = {
-  settings: { currency_code: string; calendar_type: Calendar; week_start_day: number; theme: string; dashboard: unknown; reserve: number } | null; name: string | null; summary: Summary; accounts: Account[]; categories: Category[]; budgets: Budget[]; goals: Goal[];
+  settings: { currency_code: string; calendar_type: Calendar; week_start_day: number; theme: string; dashboard: unknown; reserve: number; /** These three are missing on an older database. */ reserve_until?: string | null; quick_tab?: string | null; ai?: boolean } | null; name: string | null; summary: Summary; accounts: Account[]; categories: Category[]; budgets: Budget[]; goals: Goal[];
   installments: Installment[]; investments: Investment[]; recurring: Recurring[]; people: Person[]; /** The rest is missing on a database without the newest migration. */ cheques?: Cheque[]; inbox?: Arrival[]; latest: Transaction[]; /** Null when there are too many to send along. */ rows: Transaction[] | null;
 };
 /** What every page shares. `from` is the first day `rows` covers; `calendar` is what the sums are grouped by. */

@@ -1,26 +1,50 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ChangeEvent, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/icons";
 import { usePopover } from "@/lib/hooks";
 
 /** Persian and Arabic keyboards both type non-ASCII digits. */
 export const toLatinDigits = (input: string) => input.replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x6f0)).replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x660));
-const onlyDigits = (input: string) => toLatinDigits(input).replace(/[^0-9]/g, "").slice(0, 14);
+const MOST = 14;
 const grouped = new Intl.NumberFormat("fa-IR");
 
 export function AppInput({ className = "", autoFocus, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} data-autofocus={autoFocus || undefined} className={`input ${className}`.trim()} />;
 }
 
+const DIGIT = /[0-9۰-۹٠-٩]/g; const ANY = /[^]/g;
+/** What is typed gets rewritten (grouped, in Persian digits), which would throw the caret to the end. It goes back to where it was, counted from the end in the characters that stay. */
+function useCaret(shown: string, stays: RegExp) {
+  const ref = useRef<HTMLInputElement>(null); const after = useRef<number | null>(null); const [, redraw] = useState(0);
+  useLayoutEffect(() => {
+    const input = ref.current!; const left = after.current; after.current = null; if (left === null || document.activeElement !== input) return;
+    let at = shown.length; for (let passed = 0; at > 0 && passed < left; at--) if (shown[at - 1].match(stays)) passed++;
+    input.setSelectionRange(at, at);
+  });
+  /** How many of those characters are behind the caret now. Draws again even when the value stays the same, because the browser has already changed the text. */
+  const hold = (input: HTMLInputElement, less = 0) => { const count = (input.value.slice(input.selectionEnd ?? input.value.length).match(stays)?.length ?? 0) - less; after.current = count; redraw((times) => times + 1); return count; };
+  return { ref, hold };
+}
+
 /** Shows Persian grouped digits; reports plain Latin digits. */
 export function AppAmountInput({ value, onValueChange, className = "", autoFocus, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange"> & { value: string; onValueChange: (value: string) => void }) {
-  return <input {...props} data-autofocus={autoFocus || undefined} dir="ltr" inputMode="numeric" value={value ? grouped.format(Number(value)) : ""} onChange={(event) => onValueChange(onlyDigits(event.currentTarget.value))} className={`input input--number ${className}`.trim()} />;
+  const shown = value ? grouped.format(Number(value)) : ""; const { ref, hold } = useCaret(shown, DIGIT);
+  function change(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget; const after = hold(input); const next = toLatinDigits(input.value).replace(/[^0-9]/g, ""); const kind = (event.nativeEvent as InputEvent).inputType; const at = next.length - after;
+    // Only a separator was deleted, so the digit beside it goes instead.
+    if (next === value && kind === "deleteContentBackward") return onValueChange(value.slice(0, Math.max(0, at - 1)) + value.slice(at));
+    if (next === value && kind === "deleteContentForward") { hold(input, 1); return onValueChange(value.slice(0, at) + value.slice(at + 1)); }
+    // When it is full, a digit in the middle must not push out the last one.
+    onValueChange(next.length > MOST && after ? value : next.slice(0, MOST));
+  }
+  return <input {...props} ref={ref} data-autofocus={autoFocus || undefined} dir="ltr" inputMode="numeric" value={shown} onChange={change} className={`input input--number ${className}`.trim()} />;
 }
 
 /** Decimal quantity such as 0.0125; shows Persian digits, reports Latin ones. */
 export function AppQuantityInput({ value, onValueChange, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange"> & { value: string; onValueChange: (value: string) => void }) {
-  return <input {...props} dir="ltr" inputMode="decimal" className="input input--number" value={value.replace(/\d/g, (digit) => String.fromCharCode(0x6f0 + Number(digit)))} onChange={(event) => { const next = toLatinDigits(event.currentTarget.value).replace(/[٫,/]/g, "."); if (/^\d{0,12}(\.\d{0,8})?$/.test(next)) onValueChange(next); }} />;
+  const shown = value.replace(/\d/g, (digit) => String.fromCharCode(0x6f0 + Number(digit))); const { ref, hold } = useCaret(shown, ANY);
+  return <input {...props} ref={ref} dir="ltr" inputMode="decimal" className="input input--number" value={shown} onChange={(event) => { hold(event.currentTarget); const next = toLatinDigits(event.currentTarget.value).replace(/[٫,/]/g, "."); if (/^\d{0,12}(\.\d{0,8})?$/.test(next)) onValueChange(next); }} />;
 }
 
 export function AppButton({ variant = "primary", icon, className = "", children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "soft" | "ghost" | "danger"; icon?: IconName }) {
@@ -57,7 +81,17 @@ export function AppSelect({ value, onValueChange, options, placeholder = "انت
 }
 
 export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (value: T) => void; options: readonly (readonly [T, string])[]; label: string }) {
-  return <div className="segmented" role="group" aria-label={label}>{options.map(([key, text]) => <button type="button" key={key} aria-pressed={key === value} onClick={() => onChange(key)}>{text}</button>)}</div>;
+  const box = useRef<HTMLDivElement>(null); const thumb = useRef<HTMLElement>(null);
+  // The light patch slides from one choice to the other. It is put in place without moving on the first sight and when the width changes.
+  useLayoutEffect(() => {
+    const place = (still: boolean) => {
+      const group = box.current; const chosen = group?.querySelector<HTMLElement>("[aria-pressed=true]"); if (!group || !chosen?.offsetWidth) return;
+      if (still) delete group.dataset.placed; Object.assign(thumb.current!.style, { width: `${chosen.offsetWidth}px`, height: `${chosen.offsetHeight}px`, translate: `${chosen.offsetLeft}px ${chosen.offsetTop}px` });
+      if (still) { void group.offsetWidth; group.dataset.placed = ""; }
+    };
+    place(box.current!.dataset.placed === undefined); let first = true; const size = new ResizeObserver(() => { if (!first) place(true); first = false; }); size.observe(box.current!); return () => size.disconnect();
+  }, [value, options.length]);
+  return <div ref={box} className="segmented" role="group" aria-label={label} /* An open keyboard stays, instead of closing under the finger and moving everything. */ onMouseDown={(event) => { if (document.activeElement?.matches("input, textarea")) event.preventDefault(); }}><i ref={thumb} aria-hidden />{options.map(([key, text]) => <button type="button" key={key} aria-pressed={key === value} onClick={() => onChange(key)}>{text}</button>)}</div>;
 }
 
 const COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647", "#8a93a3"];

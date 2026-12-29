@@ -1,16 +1,14 @@
+import "server-only";
+import type { ChatMessage, Connection } from "@/lib/ai";
 import { UserError } from "@/lib/errors";
 
-// Four providers with the user's own key, called straight from the browser: neither the key nor the data passes through our server.
-export type Provider = "anthropic" | "openai" | "google" | "custom";
-export const PROVIDERS: Record<Provider, string> = { anthropic: "Anthropic (Claude)", openai: "OpenAI", google: "Google (Gemini)", custom: "سازگار با OpenAI" };
-export type Connection = { provider: Provider; key: string; model: string; baseUrl: string };
-export type ChatMessage = { role: "user" | "assistant"; content: string };
+// The wire formats of the providers. Runs on our server only: the key never reaches a browser.
 export type Usage = { input?: number; output?: number };
 
 const ANTHROPIC = "https://api.anthropic.com/v1"; const GOOGLE = "https://generativelanguage.googleapis.com/v1beta";
 const openAiBase = ({ provider, baseUrl }: Connection) => provider === "custom" ? baseUrl.trim().replace(/\/+$/, "") : "https://api.openai.com/v1";
 function headers({ provider, key }: Connection): Record<string, string> {
-  if (provider === "anthropic") return { "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" };
+  if (provider === "anthropic") return { "x-api-key": key, "anthropic-version": "2023-06-01" };
   if (provider === "google") return { "x-goog-api-key": key };
   return key ? { Authorization: `Bearer ${key}` } : {};
 }
@@ -20,7 +18,7 @@ async function request(connection: Connection, url: string, init: RequestInit = 
   try { response = await fetch(url, { ...init, headers: { ...headers(connection), ...(init.body ? { "Content-Type": "application/json" } : {}) } }); }
   catch (error) {
     if (init.signal?.aborted) throw error;
-    throw new UserError(connection.provider === "custom" ? "به این نشانی وصل نشدیم. نشانی را بررسی کن؛ سرور هم باید اجازهٔ دسترسی از مرورگر (CORS) بدهد." : "به سرویس هوش مصنوعی وصل نشدیم. اینترنت یا دسترسی به آن سرویس را بررسی کن.");
+    throw new UserError(connection.provider === "custom" ? "سرور سایت به این نشانی وصل نشد. نشانی را بررسی کن." : "سرور سایت به سرویس هوش مصنوعی وصل نشد. شاید آن سرویس از کشورِ سرور در دسترس نباشد.");
   }
   if (response.ok) return response;
   console.error("[finely] ai", response.status);
@@ -31,13 +29,13 @@ async function request(connection: Connection, url: string, init: RequestInit = 
   throw new UserError(`سرویس درخواست را رد کرد${typeof detail === "string" ? `: ${detail.slice(0, 200)}` : ` (کد ${response.status}).`}`);
 }
 
-export async function listModels(connection: Connection): Promise<string[]> {
+export async function listModels(connection: Connection, signal?: AbortSignal): Promise<string[]> {
   if (connection.provider === "google") {
-    const { models = [] } = await (await request(connection, `${GOOGLE}/models?pageSize=1000`)).json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+    const { models = [] } = await (await request(connection, `${GOOGLE}/models?pageSize=1000`, { signal })).json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
     return models.filter((item) => item.supportedGenerationMethods?.includes("generateContent")).map((item) => item.name.replace(/^models\//, ""));
   }
   const url = connection.provider === "anthropic" ? `${ANTHROPIC}/models?limit=1000` : `${openAiBase(connection)}/models`;
-  const { data = [] } = await (await request(connection, url)).json() as { data?: { id: string }[] };
+  const { data = [] } = await (await request(connection, url, { signal })).json() as { data?: { id: string }[] };
   const ids = data.map((item) => item.id);
   // OpenAI's list does not say which models can chat.
   return connection.provider === "openai" ? ids.filter((id) => !/embedding|whisper|tts|dall-e|image|audio|realtime|transcribe|moderation|sora|davinci|babbage/i.test(id)).sort() : ids;
@@ -50,16 +48,16 @@ type Event = {
   error?: unknown;
 };
 
-/** Always streams, so a long answer cannot time out. `onText` receives everything written so far. */
-export async function complete(connection: Connection, system: string, messages: ChatMessage[], onText?: (text: string) => void, signal?: AbortSignal) {
+/** Always streams, so a long answer cannot time out. `most` is the limit in tokens, thinking included. `onText` receives each new part. */
+export async function complete(connection: Connection, system: string, messages: ChatMessage[], most: number, signal?: AbortSignal, onText?: (part: string) => void) {
   const { provider, model } = connection;
-  const [url, body] = provider === "anthropic" ? [`${ANTHROPIC}/messages`, { model, max_tokens: 16000, stream: true, system, messages }]
-    : provider === "google" ? [`${GOOGLE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { systemInstruction: { parts: [{ text: system }] }, contents: messages.map((item) => ({ role: item.role === "assistant" ? "model" : "user", parts: [{ text: item.content }] })) }]
-    : [`${openAiBase(connection)}/chat/completions`, { model, stream: true, ...(provider === "openai" ? { stream_options: { include_usage: true } } : {}), messages: [{ role: "system", content: system }, ...messages] }];
+  const [url, body] = provider === "anthropic" ? [`${ANTHROPIC}/messages`, { model, max_tokens: most, stream: true, system, messages }]
+    : provider === "google" ? [`${GOOGLE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { systemInstruction: { parts: [{ text: system }] }, generationConfig: { maxOutputTokens: most }, contents: messages.map((item) => ({ role: item.role === "assistant" ? "model" : "user", parts: [{ text: item.content }] })) }]
+    : [`${openAiBase(connection)}/chat/completions`, { model, stream: true, ...(provider === "openai" ? { stream_options: { include_usage: true }, max_completion_tokens: most } : { max_tokens: most }), messages: [{ role: "system", content: system }, ...messages] }];
   const response = await request(connection, url, { method: "POST", body: JSON.stringify(body), signal });
 
   let text = ""; let stop = ""; const usage: Usage = {};
-  const add = (part?: string) => { if (part) { text += part; onText?.(text); } };
+  const add = (part?: string) => { if (part) { text += part; onText?.(part); } };
   const read = (line: string) => {
     if (!line.startsWith("data:")) return;
     const data = line.slice(5).trim(); if (!data || data === "[DONE]") return;

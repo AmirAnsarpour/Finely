@@ -106,7 +106,7 @@ for (const page of ["/app", "/app/transactions", "/app/accounts", "/app/reports"
   await A.go(page);
   await A.until("document.querySelector('.money')");
   await sl(1000);
-  const left = await A.ev("return [...document.querySelectorAll('.content .money')].filter(e=>!e.classList.contains('is-hidden')).length+'/'+(document.querySelector('.content').innerText.match(/[۰-۹]{1,3}(٬[۰-۹]{3})+|[۰-۹٫]+ (هزار|میلیون|میلیارد)/g)||[]).filter(t=>t!=='۸۸۸٬۸۸۸')");
+  const left = await A.ev("return [...document.querySelectorAll('.content .money')].filter(e=>!e.classList.contains('is-hidden')).length+'/'+(document.querySelector('.content').innerText.match(/[۰-۹]{1,3}(٬[۰-۹]{3})+|[۰-۹٫]+ (هزار|میلیون|میلیارد)/g)||[]).filter(t=>/[۰-۷۹]/.test(t))");
   ok(`hidden on ${page}`, left === "0/", left);
 }
 await A.shot("hidden");

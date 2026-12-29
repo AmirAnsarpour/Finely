@@ -54,6 +54,7 @@ export async function browser(name, port, w = 1280, dark = false) {
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.id) w8[m.id]?.(m.result || m.error);
+    if (m.method === "Runtime.exceptionThrown" && /React error #4(18|23|25)/.test(m.params.exceptionDetails.exception?.description ?? "")) ok(`[${name}] the page starts the way the server drew it`, false, "hydration");
     if (m.method === "Runtime.exceptionThrown") console.log(`[${name}] EXC`, (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text).slice(0, 400));
     if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error")
       console.log(

@@ -2,22 +2,21 @@
 
 import { FormEvent, useState } from "react";
 import { DateField } from "@/components/app-date-picker";
-import { AskAiButton, useUnits } from "@/components/ai-parts";
+import { AskAiButton } from "@/components/ai-parts";
 import { useCurrency } from "@/components/currency-provider";
 import { Badge, Card, Dialog, EmptyState, Loading, Money, PageHeader, Progress } from "@/components/panel";
 import { ReminderDialog } from "@/components/reminder-dialog";
 import { AppAmountInput, AppButton, AppColorPicker, AppInput, AppSelect, DeleteButton, Field } from "@/components/ui-controls";
 import { createClient } from "@/lib/supabase/client";
 import { must, UserError } from "@/lib/errors";
-import { plain, PROMPTS, recentMonths } from "@/lib/ai";
 import { INSTALLMENT_TAG } from "@/lib/daily";
-import { active, categoryOptions, currentUserId, perCalendar, readBook, swatch, totals, type Book } from "@/lib/finance";
+import { active, categoryOptions, currentUserId, perCalendar, readBook, swatch, type Book } from "@/lib/finance";
 import { stableId } from "@/lib/ids";
 import { dueDate, dueState, loadInstallments, progress, type Installment } from "@/lib/plans";
 import { iconFor } from "@/lib/category-icon";
 import { removeWithUndo } from "@/lib/undo";
 import { useAction, useQuery } from "@/lib/hooks";
-import { monthLabel, today } from "@/lib/dates";
+import { today } from "@/lib/dates";
 
 const number = new Intl.NumberFormat("fa-IR");
 
@@ -25,7 +24,7 @@ const PRESETS = [3, 6, 12, 18, 24, 36];
 const loadPage = perCalendar(async (calendar) => { const [items, book] = await Promise.all([loadInstallments(), readBook(calendar)]); return { items, book }; });
 
 export function InstallmentsWorkspace() {
-  const { ready, formatDate, calendar } = useCurrency(); const { data: page, error, reload } = useQuery(loadPage[calendar]); const data = page?.items; const units = useUnits(); const [scheduleId, setSchedule] = useState<string | null>(null); const { busy, error: payError, run } = useAction(); const [dialog, setDialog] = useState<Installment | "new" | null>(null); const [reminding, setReminding] = useState(false);
+  const { ready, formatDate, calendar } = useCurrency(); const { data: page, error, reload } = useQuery(loadPage[calendar]); const data = page?.items; const [scheduleId, setSchedule] = useState<string | null>(null); const { busy, error: payError, run } = useAction(); const [dialog, setDialog] = useState<Installment | "new" | null>(null); const [reminding, setReminding] = useState(false);
   const items = (data ?? []).map((item) => ({ item, ...progress(item) })).sort((a, b) => (a.next?.due ?? "9").localeCompare(b.next?.due ?? "9"));
   const open = items.filter((entry) => entry.next);
   const schedule = data?.find((item) => item.id === scheduleId);
@@ -37,12 +36,8 @@ export function InstallmentsWorkspace() {
     setPaying(null); reload();
   });
   const undo = (item: Installment, number: number) => void run(async () => { must(await createClient().from("installment_payments").update({ paid_on: null }).eq("installment_id", item.id).eq("installment_number", number)); must(await createClient().from("transactions").delete().eq("id", await stableId(`${item.id}/${number}`))); reload(); });
-  const question = () => {
-    const { months } = page!.book;
-    return { purpose: "debts", title: "ترتیب تسویهٔ بدهی‌ها", system: PROMPTS.debts, input: [`Currency: ${units.label}`, `Today: ${today()}`, "Active debts:", ...open.map(({ item, left, paid, next }) => `- ${item.name}: ${plain(item.monthly_amount, units)} per month, ${item.total_installments - paid} payments left, ${plain(left, units)} remaining, next due ${next!.due}`), "Recent months (the last one is still in progress):", ...recentMonths(4, units.calendar).map((key) => { const sums = totals(months.get(key) ?? []); return `${monthLabel(key, units.calendar)}: income ${plain(sums.income, units)}, expenses ${plain(sums.expense, units)}`; })].join("\n") };
-  };
   return <>
-    <PageHeader title="اقساط" description="سررسیدها را ببین و پرداخت‌ها را تیک بزن">{open.length > 0 && ready && <AskAiButton label="ترتیب تسویه" build={question} />}{open.length > 0 && ready && <AppButton variant="soft" icon="bell" onClick={() => setReminding(true)}>یادآور</AppButton>}<AppButton icon="plus" disabled={!ready} onClick={() => setDialog("new")}>قسط تازه</AppButton></PageHeader>
+    <PageHeader title="اقساط" description="سررسیدها را ببین و پرداخت‌ها را تیک بزن">{open.length > 0 && ready && <AskAiButton label="ترتیب تسویه" question={{ task: "debts", title: "ترتیب تسویهٔ بدهی‌ها", sends: "مبلغ، تعداد و سررسید قسط‌های بازت بدون اسمشان، و جمع درآمد و هزینهٔ چهار ماه اخیر." }} />}{open.length > 0 && ready && <AppButton variant="soft" icon="bell" onClick={() => setReminding(true)}>یادآور</AppButton>}<AppButton icon="plus" disabled={!ready} onClick={() => setDialog("new")}>قسط تازه</AppButton></PageHeader>
     {payError && <p className="message is-error" role="alert">{payError}</p>}
     {!data || !ready ? <Loading shape="hero-tiles" error={error} retry={reload} /> : !items.length ? <Card><EmptyState icon="calendar" title="قسطی ثبت نشده"><p>وام یا خرید قسطی‌ات را اضافه کن تا سررسید بعدی را اینجا ببینی.</p></EmptyState></Card> : <>
       <section className="hero-card"><div><span>جمع قسط ماهانهٔ جاری</span><strong><Money amount={open.reduce((sum, entry) => sum + Number(entry.item.monthly_amount), 0)} /></strong></div><dl><div><dt>کل بدهی باقی‌مانده</dt><dd><Money amount={open.reduce((sum, { left }) => sum + left, 0)} compact /></dd></div></dl></section>

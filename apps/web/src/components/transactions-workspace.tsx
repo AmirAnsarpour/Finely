@@ -20,11 +20,11 @@ import { changeWithUndo, removeWithUndo, showToast } from "@/lib/undo";
 const number = new Intl.NumberFormat("fa-IR");
 
 /** Title, detail line, icon and colour of a transaction, shared by every list that shows one. */
-export function describe(row: Transaction, accounts: Map<string, { name: string }>, categories: Map<string, { name: string; color: string; icon: string | null }>) {
+export function describe(row: Transaction, accounts: Map<string, { name: string }>, categories: Map<string, { name: string; color: string; icon: string | null; parent_id?: string | null }>) {
   const account = accounts.get(row.account_id ?? "")?.name ?? "بدون حساب"; const category = categories.get(row.category_id ?? "");
   if (row.transaction_type === "transfer") return { title: row.note || "انتقال", detail: `${account} ← ${accounts.get(row.to_account_id ?? "")?.name ?? "بدون حساب"}`, color: "#8a93a3", icon: "swap" as const };
-  const name = category?.name ?? NO_CATEGORY;
-  return { title: row.note || name, detail: [row.note && name, account, row.split_id && "بخشی از یک خرج"].filter(Boolean).join(" · "), color: swatch(category?.color), icon: categoryIcon(category) };
+  const name = category?.name ?? NO_CATEGORY; const main = categories.get(category?.parent_id ?? "")?.name;
+  return { title: row.note || name, detail: [row.note ? main ? `${main} › ${name}` : name : main, account, row.split_id && "بخشی از یک خرج"].filter(Boolean).join(" · "), color: swatch(category?.color), icon: categoryIcon(category) };
 }
 
 export function TransactionsWorkspace() {

@@ -14,5 +14,5 @@ export const metadata: Metadata = { title: "Finely — امروز چقدر می�
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", interactiveWidget: "resizes-content", themeColor: [{ media: "(prefers-color-scheme: light)", color: "#f2f5fb" }, { media: "(prefers-color-scheme: dark)", color: "#0d1016" }] };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html suppressHydrationWarning lang="fa" dir="rtl" className={vazirmatn.variable}><head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head><body suppressHydrationWarning>{children}<Suspense><AppLook /></Suspense></body></html>;
+  return <html suppressHydrationWarning data-scroll-behavior="smooth" lang="fa" dir="rtl" className={vazirmatn.variable}><head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head><body suppressHydrationWarning>{children}<Suspense><AppLook /></Suspense></body></html>;
 }
