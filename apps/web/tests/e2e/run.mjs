@@ -1,13 +1,14 @@
 // Runs the database and browser tests against a throwaway Postgres in Docker. Nothing here can reach a real project:
 // the app is built with the address of the stand-in server.
-//   node tests/e2e/run.mjs                 everything
-//   node tests/e2e/run.mjs people spaces   only these files of specs/
+//   bun run test:e2e                 everything
+//   bun run test:e2e people spaces   only these files of specs/
 //   options: --keep (leave it running), --no-build (use the last build), --database (only tests/database)
 import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+// Everything is started with the program that runs this file, so Bun alone is enough and Node works too.
 const here = import.meta.dirname;
 const root = path.resolve(here, "../..");
 const flags = new Set(process.argv.slice(2).filter((item) => item.startsWith("--")));
@@ -86,7 +87,7 @@ async function up() {
 let failed = [];
 async function spec(name) {
   const begin = Date.now();
-  const { code, output } = await run("node", [path.join(here, "specs", `${name}.mjs`)], { cwd: here, timeout: 240_000 });
+  const { code, output } = await run(process.execPath, [path.join(here, "specs", `${name}.mjs`)], { cwd: here, timeout: 240_000 });
   console.log(`\n── ${name}: ${code ? "FAILED" : "ok"} (${Math.round((Date.now() - begin) / 1000)}s)\n${code ? output : output.split("\n").filter((line) => line && !line.startsWith("PASS")).join("\n")}`);
   if (code) failed.push(name);
 }
@@ -103,7 +104,7 @@ try {
   docker(["exec", "-i", DB, "psql", "-U", "postgres", "-q"], { input: "delete from auth.users" });
   if (!flags.has("--database")) {
     const file = path.join(out, "vapid.json");
-    if (!fs.existsSync(file)) fs.writeFileSync(file, execFileSync(path.join(root, "node_modules/.bin/web-push"), ["generate-vapid-keys", "--json"]));
+    if (!fs.existsSync(file)) fs.writeFileSync(file, execFileSync(process.execPath, [path.join(root, "node_modules/.bin/web-push"), "generate-vapid-keys", "--json"]));
     const vapid = JSON.parse(fs.readFileSync(file, "utf8"));
     const env = {
       ...process.env,
@@ -122,13 +123,13 @@ try {
     };
     const next = path.join(root, "node_modules/.bin/next");
     if (!flags.has("--no-build")) {
-      const build = await run(next, ["build"], { env });
+      const build = await run(process.execPath, [next, "build"], { env });
       if (build.code) throw Error(build.output.slice(-4000));
     }
     const log = (name) => fs.openSync(path.join(here, `out/${name}.log`), "w");
     const supabase = log("supabase");
     const app = log("next");
-    children.push(spawn("node", [path.join(here, "supabase.mjs")], { stdio: ["ignore", supabase, supabase] }), spawn(next, ["start", "-p", "3987"], { cwd: root, env, stdio: ["ignore", app, app] }));
+    children.push(spawn(process.execPath, [path.join(here, "supabase.mjs")], { stdio: ["ignore", supabase, supabase] }), spawn(process.execPath, [next, "start", "-p", "3987"], { cwd: root, env, stdio: ["ignore", app, app] }));
     await until(async () => (await fetch("http://localhost:3987/")).ok, "The app");
     // The first one counts whole tables, so it needs the database to itself. The others each have their own user.
     if (wanted.includes("core")) await spec("core");

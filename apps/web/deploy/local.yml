@@ -1,0 +1,35 @@
+# The database and the login service for working on the site on your own computer, with a Postgres of their own. Only reachable from this computer.
+#   docker compose -f compose.yml -f local.yml --env-file .env.dev up -d gateway
+name: finely-dev
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_PASSWORD: "${DB_ADMIN_PASSWORD}", POSTGRES_DB: "${DB_NAME}" }
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], interval: 2s, timeout: 5s, retries: 30 }
+
+  # The z lets containers read these files where SELinux is on, as on Fedora.
+  roles:
+    depends_on: { db: { condition: service_healthy } }
+    volumes: ["./database.sh:/database.sh:ro,z"]
+
+  schema:
+    volumes: ["./database.sh:/database.sh:ro,z", "../supabase/migrations:/migrations:ro,z"]
+
+  auth:
+    environment:
+      API_EXTERNAL_URL: http://localhost:8000/auth/v1
+      # The site runs on another port here, so the browser asks before it sends these.
+      GOTRUE_CORS_ALLOWED_HEADERS: apikey,x-client-info,x-supabase-api-version
+
+  # The site itself runs outside Docker, with "bun run dev".
+  gateway:
+    depends_on: !override { auth: { condition: service_healthy }, rest: { condition: service_started } }
+    ports: !override ["127.0.0.1:8000:80"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro,z"]
+
+volumes:
+  db:

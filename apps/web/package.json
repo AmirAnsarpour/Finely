@@ -9,7 +9,7 @@
     "lint": "eslint",
     "check": "tsc --noEmit && eslint",
     "test": "bun test tests/unit",
-    "test:e2e": "node tests/e2e/run.mjs"
+    "test:e2e": "bun tests/e2e/run.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

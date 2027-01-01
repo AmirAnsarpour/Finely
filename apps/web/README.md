@@ -10,6 +10,8 @@ cp .env.example .env.local   # fill in the Supabase address and publishable key
 bun run dev                  # http://localhost:3000
 ```
 
+To work without any real data, run the database and the login service in Docker: `deploy/local.yml` says how. It needs `deploy/.env.dev`, a file like the one `deploy/new-env.mjs` writes, with `DB_HOST=db`, `SITE_URL=http://localhost:3000` and `GATEWAY_ADDRESS=:80`. The address for `.env.local` is then `http://localhost:8000`, and the keys are `ANON_KEY` and `SERVICE_KEY`.
+
 Database changes are in `supabase/migrations` and are applied in order. The app also runs before the newest ones are applied: parts that need them say so or stay hidden. Cheques, subcategories, divided purchases and bank messages from a phone need the newest one, `20261226180000_finely_cheques_split_inbox.sql`; profile pictures need `20261227120000_finely_avatars.sql`.
 
 To run all of it on a server of your own, next to an ordinary Postgres and without a Supabase project, see [`SERVER.md`](../../SERVER.md).
@@ -22,7 +24,7 @@ To run all of it on a server of your own, next to an ordinary Postgres and witho
 | `bun run test` | Dates, money, bank messages and spreadsheets | – |
 | `bun run test:e2e` | Access rules, SQL sums, and the whole app in real browsers | Docker, Chrome |
 
-The browser tests build the app against a throwaway Postgres in Docker (ports 3987–3989) and never touch a real project. Run some of them with `node tests/e2e/run.mjs people spaces`. Add `--keep` to leave the app running afterwards, or `--no-build` to reuse the last build. Pictures and logs land in `tests/e2e/out`. The timing-sensitive ones (calendar, flicker, sidebar, theme fade) are skipped on CI.
+The browser tests build the app against a throwaway Postgres in Docker (ports 3987–3989) and never touch a real project. Run some of them with `bun run test:e2e people spaces`. Add `--keep` to leave the app running afterwards, or `--no-build` to reuse the last build. Pictures and logs land in `tests/e2e/out`. The timing-sensitive ones (calendar, flicker, sidebar, theme fade) are skipped on CI.
 
 `.github/workflows/web.yml` runs all this on every push that touches `apps/web`.
 
