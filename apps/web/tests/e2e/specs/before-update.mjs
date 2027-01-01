@@ -41,6 +41,7 @@ ok("saves", sql("select count(*) from finely.transactions where note='بی‌ج�
 await A.go("/app/transactions");
 await A.until("document.querySelector('.day .row')");
 await A.ev("[...document.querySelectorAll('.day .row')].find(e=>e.innerText.includes('بی‌جدول')).click()");
+await A.click("ویرایش");
 await A.click("حذف");
 await A.until("document.querySelector('.toast')");
 await A.ev("[...document.querySelectorAll('.toast button')].find(b=>b.innerText.includes('برگردان')).click()");

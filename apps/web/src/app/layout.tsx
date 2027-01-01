@@ -5,6 +5,7 @@ import { themeScript } from "@/lib/theme";
 import { AppLook } from "@/components/app-look";
 import "./tailwind.css";
 import "./globals.css";
+import "./paper.css";
 
 const vazirmatn = Vazirmatn({ subsets: ["arabic", "latin"], variable: "--font-vazirmatn" });
 

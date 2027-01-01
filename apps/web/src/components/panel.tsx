@@ -126,12 +126,6 @@ export function TransactionRow({ row, title, detail, color, icon, onClick, selec
   return onClick ? <button type="button" className="row row--button" aria-pressed={selected} onClick={onClick}>{content}</button> : <div className="row">{content}</div>;
 }
 
-/** Progress as a ring around an icon. */
-export function Ring({ value, color, icon }: { value: number; color: string; icon: IconName }) {
-  const share = Math.max(0, Math.min(100, value));
-  return <span className="goal-ring" style={{ "--badge": color } as React.CSSProperties}><svg viewBox="0 0 60 60" aria-hidden><circle cx="30" cy="30" r="26" />{share > 0 && <circle className="goal-ring__value" cx="30" cy="30" r="26" pathLength="100" strokeDasharray={`${share} 100`} />}</svg><Icon name={icon} size={22} /></span>;
-}
-
 export function Progress({ value, color, over }: { value: number; color?: string; over?: boolean }) {
   return <div className={`progress${over ? " is-over" : ""}`}><span style={{ width: `${Math.max(0, Math.min(100, value))}%`, background: over ? undefined : color }} /></div>;
 }

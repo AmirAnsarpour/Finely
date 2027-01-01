@@ -133,10 +133,11 @@ export async function browser(name, port, w = 1280, dark = false) {
     await sl(250);
   };
   const text = () => ev("return (document.querySelector('.content')||document.body).innerText.replace(/\\s*\\n\\s*/g,' | ')");
-  const shot = async (f) => {
-    const h = Math.min(2600, await ev("return document.documentElement.scrollHeight"));
+  /** `view` takes only what is on the screen: an open dialog moves when the whole page is taken. */
+  const shot = async (f, view) => {
+    const h = view ? 0 : Math.min(2600, await ev("return document.documentElement.scrollHeight"));
     // Chrome sometimes draws a right-to-left page shifted sideways in this mode, so only long pages use it.
-    const x = await s("Page.captureScreenshot", { format: "png", captureBeyondViewport: h > 900, clip: { x: 0, y: 0, width: w, height: Math.max(900, h), scale: 1 } });
+    const x = await s("Page.captureScreenshot", { format: "png", captureBeyondViewport: h > 900, clip: { x: 0, y: 0, width: w, height: view ? await ev("return innerHeight") : Math.max(900, h), scale: 1 } });
     fs.writeFileSync(path.join(out, f + ".png"), Buffer.from(x.data, "base64"));
     const o = await ev("return document.documentElement.scrollWidth-innerWidth");
     if (o > 0) console.log(`[${name}] OVERFLOW ${f} ${o}px`);

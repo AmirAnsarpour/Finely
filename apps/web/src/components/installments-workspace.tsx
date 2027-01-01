@@ -1,8 +1,9 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState, type ReactNode } from "react";
 import { DateField } from "@/components/app-date-picker";
 import { AskAiButton } from "@/components/ai-parts";
+import { Stamp } from "@/components/cheque-paper";
 import { useCurrency } from "@/components/currency-provider";
 import { Badge, Card, Dialog, EmptyState, Loading, Money, PageHeader, Progress } from "@/components/panel";
 import { ReminderDialog } from "@/components/reminder-dialog";
@@ -29,11 +30,13 @@ export function InstallmentsWorkspace() {
   const open = items.filter((entry) => entry.next);
   const schedule = data?.find((item) => item.id === scheduleId);
   const [paying, setPaying] = useState<{ item: Installment; number: number; due: string } | null>(null);
+  const [torn, setTorn] = useState<{ id: string; number: number } | null>(null); // the leaf that is on its way out
+  useEffect(() => { if (!torn) return; const timer = setTimeout(() => setTorn(null), 1500); return () => clearTimeout(timer); }, [torn]);
   const pay = (item: Installment, next: { number: number; due: string }) => setPaying({ item, number: next.number, due: next.due });
   const settle = ({ item, number: index, due }: NonNullable<typeof paying>, account_id: string, category_id: string) => void run(async () => {
     const user_id = await currentUserId(); must(await createClient().from("installment_payments").upsert({ user_id, installment_id: item.id, installment_number: index, due_on: due, amount: item.monthly_amount, paid_on: today() }, { onConflict: "installment_id,installment_number" }));
     if (account_id) must(await createClient().from("transactions").upsert({ id: await stableId(`${item.id}/${index}`), user_id, transaction_type: "expense", amount: item.monthly_amount, occurred_on: today(), account_id, category_id: category_id || null, note: `قسط ${number.format(index)} ${item.name}`, tags: [INSTALLMENT_TAG] }, { onConflict: "id" }));
-    setPaying(null); reload();
+    setPaying(null); setTorn({ id: item.id, number: index }); reload();
   });
   const undo = (item: Installment, number: number) => void run(async () => { must(await createClient().from("installment_payments").update({ paid_on: null }).eq("installment_id", item.id).eq("installment_number", number)); must(await createClient().from("transactions").delete().eq("id", await stableId(`${item.id}/${number}`))); reload(); });
   return <>
@@ -41,11 +44,13 @@ export function InstallmentsWorkspace() {
     {payError && <p className="message is-error" role="alert">{payError}</p>}
     {!data || !ready ? <Loading shape="hero-tiles" error={error} retry={reload} /> : !items.length ? <Card><EmptyState icon="calendar" title="قسطی ثبت نشده"><p>وام یا خرید قسطی‌ات را اضافه کن تا سررسید بعدی را اینجا ببینی.</p></EmptyState></Card> : <>
       <section className="hero-card"><div><span>جمع قسط ماهانهٔ جاری</span><strong><Money amount={open.reduce((sum, entry) => sum + Number(entry.item.monthly_amount), 0)} /></strong></div><dl><div><dt>کل بدهی باقی‌مانده</dt><dd><Money amount={open.reduce((sum, { left }) => sum + left, 0)} compact /></dd></div></dl></section>
-      <div className="tiles">{items.map(({ item, paid, next }) => { const due = next && dueState(next.due); return <article className="card tile tile--tint" style={{ "--tint": swatch(item.color) } as React.CSSProperties} key={item.id}>
+      <div className="tiles">{items.map(({ item, paid, next }) => { const due = next && dueState(next.due); return <article className="card tile booklet" style={{ "--tint": swatch(item.color) } as React.CSSProperties} key={item.id}>
         <span className="tile__head"><Badge icon={iconFor(item.name, "calendar")} color={swatch(item.color)} /><strong>{item.name}</strong><small>{number.format(paid)} از {number.format(item.total_installments)}</small></span>
-        <b><Money amount={item.monthly_amount} /></b>
-        <Progress value={paid / item.total_installments * 100} color={swatch(item.color)} />
-        {next && due ? <small className={due.state === "late" ? "is-negative" : due.state === "soon" ? "is-warning" : ""}>قسط {number.format(next.number)}: {formatDate(next.due)} · {due.text}</small> : <small className="is-positive">همهٔ قسط‌ها پرداخت شده</small>}
+        <div className={`booklet__pages${next ? next.number === item.total_installments ? " is-last" : "" : " is-done"}`}>
+          <Leaf amount={item.monthly_amount} stamp={next ? undefined : "تسویه شد"}>{next && due ? <span className={due.state === "late" ? "is-negative" : due.state === "soon" ? "is-warning" : ""}>قسط {number.format(next.number)}: {formatDate(next.due)} · {due.text}</span> : <span>همهٔ قسط‌ها پرداخت شده</span>}</Leaf>
+          {torn?.id === item.id && <Leaf key={torn.number} torn amount={item.monthly_amount} stamp="پرداخت شد">قسط {number.format(torn.number)}</Leaf>}
+        </div>
+        {item.total_installments <= 36 ? <span className="booklet__stubs" role="img" aria-label={`${number.format(paid)} قسط از ${number.format(item.total_installments)} پرداخت شده`}>{Array.from({ length: item.total_installments }, (_, index) => <i key={index} className={item.installment_payments.some((row) => row.paid_on && row.installment_number === index + 1) ? "is-paid" : index + 1 === next?.number ? "is-next" : ""} />)}</span> : <Progress value={paid / item.total_installments * 100} color={swatch(item.color)} />}
         {item.note && <small className="tile__note">{item.note}</small>}
         <span className="tile__actions">{next && <AppButton variant="soft" icon="check" disabled={busy} onClick={() => pay(item, next)}>پرداخت شد</AppButton>}<AppButton variant="ghost" onClick={() => setSchedule(item.id)}>همهٔ قسط‌ها</AppButton><AppButton variant="ghost" onClick={() => setDialog(item)}>ویرایش</AppButton></span>
       </article>; })}</div></>}
@@ -55,6 +60,9 @@ export function InstallmentsWorkspace() {
     {schedule && <ScheduleDialog item={schedule} busy={busy} error={payError} onPay={(number) => pay(schedule, { number, due: dueDate(schedule, number) })} onUndo={(number) => undo(schedule, number)} onClose={() => setSchedule(null)} />}
   </>;
 }
+
+/** One page of the booklet. Paying stamps it and tears it off. */
+function Leaf({ amount, stamp, torn, children }: { amount: number; stamp?: string; torn?: boolean; children: ReactNode }) { return <div className={`leaf${torn ? " is-torn" : ""}`} aria-hidden={torn}><small>{children}</small><b><Money amount={amount} /></b>{stamp && <Stamp text={stamp} tone="good" fresh={torn} />}</div>; }
 
 const payKey = "finely.pay";
 /** Paying takes money out of an account, so the balance stays true. The last choice is offered again. */

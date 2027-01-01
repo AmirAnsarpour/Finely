@@ -81,7 +81,9 @@ await A.ev("document.querySelector('dialog form').requestSubmit()");
 await A.closed();
 await A.until("document.querySelector('.hero__parts')?.innerText.includes('کنار گذاشته')");
 ok("kept until the end of a month", sql(`select reserve||'/'||(reserve_until>current_date) from finely.user_settings where user_id='${uid}'`) === "60000000/true");
-ok("the balance is the first number", (await A.ev("return document.querySelector('.hero-card strong .sr-only').textContent.replace(/[^۰-۹]/g,'')")) === "۹۶۹۲۴۳۳", await A.ev("return document.querySelector('.hero-card strong .sr-only').textContent"));
+await sl(1200);
+await A.shot("everyday-aside");
+ok("the first number leaves out what is kept aside", (await A.ev("return document.querySelector('.hero-card strong .sr-only').textContent.replace(/[^۰-۹]/g,'')")) === "۳۶۹۲۴۳۳", await A.ev("return document.querySelector('.hero-card strong .sr-only').textContent"));
 await A.ev("document.querySelector('.tabbar__add').click()");
 await A.fill("مبلغ", "9000000");
 await A.ev("document.querySelector('dialog form').requestSubmit()");
@@ -92,6 +94,7 @@ await close();
 sql(`update finely.user_settings set reserve_until=current_date where user_id='${uid}'`);
 await A.go("/app");
 ok("on its day it is free again", !(await A.ev("return document.querySelector('.hero-card').innerText")).includes("کنار گذاشته"));
+ok("and back in the first number", (await A.ev("return document.querySelector('.hero-card strong .sr-only').textContent.replace(/[^۰-۹]/g,'')")) === "۹۶۹۲۴۳۳");
 
 // Hiding the amounts moves nothing.
 for (const page of ["", "/transactions", "/accounts", "/reports", "/categories"]) {

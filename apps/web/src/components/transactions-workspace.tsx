@@ -5,6 +5,7 @@ import Link from "next/link";
 import { DateField } from "@/components/app-date-picker";
 import { useCurrency } from "@/components/currency-provider";
 import { Card, EmptyState, Loading, Money, PageHeader, TransactionRow } from "@/components/panel";
+import { OpenTransaction } from "@/components/open-transaction";
 import { TransactionDialog } from "@/components/transaction-dialog";
 import { AppButton, AppInput, AppSelect, Field, Segmented } from "@/components/ui-controls";
 import { Icon } from "@/components/icons";
@@ -33,7 +34,8 @@ export function TransactionsWorkspace() {
   return <>
     <PageHeader title="تراکنش‌ها" description="درآمد، هزینه و انتقال بین حساب‌ها"><AppButton icon="plus" className="in-tabbar" disabled={!data || !ready} onClick={() => setDialog("new")}>ثبت تراکنش</AppButton></PageHeader>
     {data && ready ? <TransactionList book={data} onSelect={setDialog} /> : <Loading shape="filters" error={error} retry={reload} />}
-    {data && dialog && <TransactionDialog key={dialog === "new" ? "new" : dialog.id} book={data} initial={dialog === "new" ? undefined : dialog} onClose={() => setDialog(null)} onSaved={reload} />}
+    {data && dialog === "new" && <TransactionDialog book={data} onClose={() => setDialog(null)} onSaved={reload} />}
+    {data && dialog && dialog !== "new" && <OpenTransaction key={dialog.id} book={data} row={dialog} onClose={() => setDialog(null)} onSaved={reload} />}
   </>;
 }
 

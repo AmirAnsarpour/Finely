@@ -6,8 +6,8 @@ import { useCurrency } from "@/components/currency-provider";
 import { Icon, type IconName } from "@/components/icons";
 import { CountUp, Dialog, Money } from "@/components/panel";
 import { AppAmountInput, AppButton, Field, Segmented } from "@/components/ui-controls";
-import { correction, ifBought, type Daily } from "@/lib/daily";
-import { addMonths, monthEnd, monthKey, shiftMonth, today } from "@/lib/dates";
+import { besides, correction, ifBought, type Daily } from "@/lib/daily";
+import { addMonths, dateParts, monthEnd, monthKey, monthName, shiftMonth, today } from "@/lib/dates";
 import { must, UserError } from "@/lib/errors";
 import { ACCOUNT_TYPES, active, balances, currentUserId, type Book } from "@/lib/finance";
 import { dataChanged, useAction } from "@/lib/hooks";
@@ -19,24 +19,31 @@ import { showToast } from "@/lib/undo";
 
 const short = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 });
 
-/** The first thing on the overview: what there is, how much of it is spoken for, and what that leaves for today. `children` are the ordinary sums of the month. */
+/** The first thing on the overview: what there is besides the money set aside, how much of it is spoken for, and what that leaves for today. `children` are the ordinary sums of the month. */
 export function DailyHero({ book, rules, day, reserve, total, children }: { book: Book; rules: Recurring[] | null; day: Daily; reserve: Reserve; total: number; children: ReactNode }) {
-  const { formatDate } = useCurrency(); const [open, setOpen] = useState<"buy" | "catch-up" | "plan" | "keep" | null>(null); const close = () => setOpen(null); const known = total !== 0 || book.count > 0; const lacking = ifBought(day, 0).short; const kept = reserve.amount;
+  const { formatDate, calendar } = useCurrency(); const [open, setOpen] = useState<"buy" | "catch-up" | "plan" | "keep" | null>(null); const close = () => setOpen(null); const known = total !== 0 || book.count > 0; const lacking = ifBought(day, 0).short; const kept = reserve.amount;
   const free = Math.max(0, day.money - day.bills); const bills = Math.min(day.bills, Math.max(0, day.money)); const share = (amount: number) => ({ flexGrow: amount / (free + bills + kept || 1) });
+  // Within the year, the day and the month say enough.
+  const soon = (date: string) => date < addMonths(today(), 11, calendar) ? `${short.format(dateParts(date, calendar).d)} ${monthName(monthKey(date, calendar), calendar)}` : formatDate(date);
   const now = !known ? null
     : day.money < 0 ? kept > 0 && total >= 0 ? { tone: "is-bad", label: "دست در پس‌انداز", amount: -day.money, text: "این‌قدر از پولی که کنار گذاشته بودی هم خرج شده." } : { tone: "is-bad", label: "موجودی ثبت‌شده‌ات منفی است", amount: day.money, text: "اگر واقعاً بیشتر از این داری، «موجودی واقعی» را بزن و مانده را بنویس." }
     : lacking ? { tone: "is-bad", label: `${lacking.date === today() ? "امروز" : `تا ${formatDate(lacking.date)}`} کم داری`, amount: lacking.amount, text: <>{reason(day, lacking.date) ?? "با خرج‌ها و سررسیدهای ثبت‌شده، پولت تا آن روز نمی‌رسد."} هر چیزی را که می‌شود عقب بینداز.</> }
     : day.left < 0 ? { tone: "is-over", label: "سهم امروزت تمام شد", amount: 0, text: <>امروز <Money amount={-day.left} compact /> بیشتر خرج کردی. از فردا روزی <Money amount={Math.max(0, ifBought(day, 0).before)} compact />.</> }
-    : { tone: "", label: "امروز می‌توانی خرج کنی", amount: day.left, text: <>روزی <Money amount={day.rate} compact />، تا {formatDate(day.tight)}{day.payday ? " کم نمی‌آوری." : ". تاریخ حقوقت را بنویس تا دقیق‌تر شود."}</> };
+    : { tone: "", label: "امروز می‌توانی خرج کنی", amount: day.left, text: day.spent ? <>از روزی <Money amount={day.rate} compact />، تا {formatDate(day.tight)}</> : <>و هر روز همین‌قدر، تا {formatDate(day.tight)}</> };
   const tool = (name: NonNullable<typeof open>, icon: IconName, text: string) => <button type="button" onClick={() => setOpen(name)}><Icon name={icon} size={17} />{text}</button>;
-  return <section className="hero-card hero-card--daily">
-    <div className="hero__total"><span>موجودی</span><strong><CountUp amount={total} /></strong>
-      {!known ? <p>بنویس الان چقدر داری، تا هر روز بگوییم چقدر می‌توانی خرج کنی.</p> : (kept > 0 || bills > 0) && <>
+  const salary = rules?.some((rule) => rule.transaction_type === "income" && !rule.paused);
+  // The colour says it before the number is read: blue is fine, dusk means most of today is spent, orange that all of it is, red that money is missing.
+  const mood = !now ? "calm" : now.tone === "is-bad" ? "bad" : now.tone === "is-over" ? "over" : day.spent > 0 && day.left <= day.rate * .3 ? "near" : "calm";
+  // A balance below zero is the message itself, so it is not said twice.
+  return <section className="hero-card hero-card--daily" data-mood={mood}>
+    <div className="hero__main">
+      {now?.amount !== besides(total, kept) && <div className={`hero__total${now ? "" : " is-alone"}`}><span>{kept > 0 ? "موجودی، بدون پول کنار گذاشته" : "موجودی"}</span><strong><CountUp amount={besides(total, kept)} /></strong>{!known && <p>بنویس الان چقدر داری، تا هر روز بگوییم چقدر می‌توانی خرج کنی.</p>}</div>}
+      {now && <div className={`hero__today ${now.tone}`.trim()}><span>{now.label}</span><strong><CountUp amount={now.amount} /></strong><p>{now.text}</p></div>}
+      {known && (kept > 0 || bills > 0) && <div className="hero__split">
         <div className="hero__bar" aria-hidden><i className="is-free" style={share(free)} />{bills > 0 && <i className="is-bills" style={share(bills)} />}{kept > 0 && <i className="is-kept" style={share(kept)} />}</div>
-        <ul className="hero__parts"><li><i className="is-free" />آزاد<b><Money amount={free} compact /></b></li>{bills > 0 && <li><i className="is-bills" />قسط و سررسید<b><Money amount={bills} compact /></b></li>}{kept > 0 && <li><button type="button" onClick={() => setOpen("keep")}><i className="is-kept" />کنار گذاشته<b><Money amount={kept} compact /></b>{reserve.until && <small>تا {formatDate(reserve.until)}</small>}</button></li>}</ul></>}
+        <ul className="hero__parts">{bills > 0 && <><li><i className="is-free" />آزاد<b><Money amount={free} compact /></b></li><li><i className="is-bills" />قسط و سررسید<b><Money amount={bills} compact /></b></li></>}{kept > 0 && <><li><button type="button" onClick={() => setOpen("keep")}><i className="is-kept" />کنار گذاشته<b><Money amount={kept} compact /></b>{reserve.until && <small>تا {soon(reserve.until)}</small>}</button></li><li>کل<b><Money amount={total} compact /></b></li></>}</ul></div>}
     </div>
-    {now && <div className={`hero__today ${now.tone}`.trim()}><span>{now.label}</span><strong><CountUp amount={now.amount} /></strong><p>{now.text}</p></div>}
-    <div className="hero-card__tools">{known && tool("keep", "lock", "کنار بگذار")}{known && tool("buy", "cart", "این را بخرم؟")}{tool("catch-up", "check", "موجودی واقعی")}{tool("plan", "calendar", day.payday ? "حقوق" : "حقوقت کی می‌آید؟")}</div>
+    <div className="hero-card__tools">{known && tool("keep", "lock", "کنار بگذار")}{known && tool("buy", "cart", "این را بخرم؟")}{tool("catch-up", "check", "موجودی واقعی")}{!salary && tool("plan", "calendar", "حقوقت کی می‌آید؟")}</div>
     {children}
     {open === "buy" && <BuyDialog day={day} onClose={close} />}
     {open === "catch-up" && <CatchUpDialog book={book} onClose={close} />}
@@ -110,18 +117,19 @@ function CatchUpDialog({ book, onClose }: { book: Book; onClose: () => void }) {
 
 /** A salary is a recurring income that asks before it is recorded, because it is so often late. */
 export const salaryRule = (book: Pick<Book, "accounts" | "categories">, amount: number, date: string, calendar: Recurring["calendar_type"], id: string): Recurring => ({ id, transaction_type: "income", amount, account_id: active(book.accounts)[0]?.id ?? null, to_account_id: null, category_id: active(book.categories).find((item) => item.category_type === "income" && item.name === "حقوق")?.id ?? null, note: "حقوق", tags: [], frequency: "monthly", calendar_type: calendar, start_on: date, next_on: date, end_on: null, auto: false, paused: false });
+/** Only for someone without a salary yet. Afterwards it is changed with the other recurring ones. */
 function PlanDialog({ book, rules, onClose }: { book: Book; rules: Recurring[] | null; onClose: () => void }) {
-  const { label, calendar, toInput, toStorage } = useCurrency(); const { busy, error, run } = useAction(); const old = rules?.filter((rule) => rule.transaction_type === "income" && !rule.paused).sort((a, b) => Number(b.amount) - Number(a.amount))[0]; const [id] = useState(() => old?.id ?? crypto.randomUUID());
-  const [amount, setAmount] = useState(old ? toInput(old.amount) : ""); const [date, setDate] = useState(old?.next_on ?? "");
+  const { label, calendar, toStorage } = useCurrency(); const { busy, error, run } = useAction(); const [id] = useState(() => crypto.randomUUID());
+  const [amount, setAmount] = useState(""); const [date, setDate] = useState("");
   const save = (event: FormEvent) => { event.preventDefault(); void run(async () => {
     if (rules && (amount || date)) {
-      if (!amount || !date) throw new UserError("مبلغ حقوق و تاریخ بعدی‌اش را با هم بنویس."); const value = toStorage(amount, old?.amount); if (date < addMonths(today(), -1, calendar)) throw new UserError("تاریخ حقوق بعدی را بنویس، نه قبلی را.");
-      if (!old || value !== Number(old.amount) || date !== old.next_on) await saveRule(old ? { ...old, amount: value, ...(date === old.next_on ? {} : { start_on: date, next_on: date, calendar_type: calendar }) } : salaryRule(book, value, date, calendar, id)); await recordDue();
+      if (!amount || !date) throw new UserError("مبلغ حقوق و تاریخ بعدی‌اش را با هم بنویس."); const value = toStorage(amount); if (date < addMonths(today(), -1, calendar)) throw new UserError("تاریخ حقوق بعدی را بنویس، نه قبلی را.");
+      await saveRule(salaryRule(book, value, date, calendar, id)); await recordDue();
     }
     dataChanged(); onClose();
   }); };
   return <Dialog title="حقوق" onClose={onClose}><form className="form" onSubmit={save}>
-    {rules && <><Field label={`حقوق ماهانه (${label})`}><AppAmountInput value={amount} onValueChange={setAmount} placeholder="۰" autoFocus={!old} /></Field><DateField label="بعدی کی می‌آید؟" optional value={date} onChange={setDate} />
+    {rules && <><Field label={`حقوق ماهانه (${label})`}><AppAmountInput value={amount} onValueChange={setAmount} placeholder="۰" autoFocus /></Field><DateField label="بعدی کی می‌آید؟" optional value={date} onChange={setDate} />
       <p className="hint field--wide">تا خودت تأیید نکنی که رسیده، به موجودی اضافه‌اش نمی‌کنیم. درآمد نامنظم داری؟ کمترین مقداری را بنویس که از آن مطمئنی.</p></>}
     {error && <p className="message is-error" role="alert">{error}</p>}
     <footer className="form__footer"><AppButton disabled={busy}>{busy ? "در حال ذخیره…" : "ذخیره"}</AppButton></footer>

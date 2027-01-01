@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Wallet } from "@/components/account-card";
 import { SpendChart, SpendDonut } from "@/components/charts";
 import { useCurrency } from "@/components/currency-provider";
 import { Icon } from "@/components/icons";
@@ -10,12 +11,13 @@ import { Badge, Card, CountUp, EmptyState, Insights, Loading, Money, PageHeader,
 import { DailyHero } from "@/components/daily-card";
 import { MonthReview } from "@/components/month-review";
 import { ForecastCard, GoalsCard, LayoutDialog, NetWorthCard, PeopleCard } from "@/components/overview-cards";
+import { OpenTransaction } from "@/components/open-transaction";
 import { PendingCard } from "@/components/recurring-workspace";
 import { TransactionDialog } from "@/components/transaction-dialog";
 import { describe } from "@/components/transactions-workspace";
 import { AppButton } from "@/components/ui-controls";
-import { active, balances, byId, currentUserId, loadBudgets, loadRecent, loadTransactions, perCalendar, readBook, sumByCategory, swatch, totals, ACCOUNT_TYPES, NO_CATEGORY, type Transaction } from "@/lib/finance";
-import { accountIcon, categoryIcon } from "@/lib/category-icon";
+import { active, balances, byId, currentUserId, loadBudgets, loadRecent, loadTransactions, perCalendar, readBook, sumByCategory, swatch, totals, NO_CATEGORY, type Transaction } from "@/lib/finance";
+import { categoryIcon } from "@/lib/category-icon";
 import { daily } from "@/lib/daily";
 import { budgetStates } from "@/lib/insights";
 import { loadInvestments, loadPrices } from "@/lib/investments";
@@ -50,13 +52,13 @@ export function FinanceOverview() {
   const layout = arranged ?? data?.layout;
   return <>
     <PageHeader title={data && ready ? [greeting(), data.name].filter(Boolean).join("، ") : "عصر بخیر، دوست من"} pending={!data || !ready} description="وضعیت پولت در یک نگاه"><AppButton variant="ghost" icon="layout" disabled={!data || !ready} onClick={() => setArranging(true)}>چیدمان</AppButton><AppButton icon="plus" className="in-tabbar" disabled={!data || !ready} onClick={() => setAdding(true)}>ثبت تراکنش</AppButton></PageHeader>
-    {data && ready ? <Overview {...data} layout={layout!} onAdd={() => setAdding(true)} /> : <Loading shape="overview" error={error} retry={reload} />}
+    {data && ready ? <Overview {...data} layout={layout!} onAdd={() => setAdding(true)} onSaved={reload} /> : <Loading shape="overview" error={error} retry={reload} />}
     {data && adding && <TransactionDialog book={data.book} onClose={() => setAdding(false)} onSaved={reload} />}
     {arranging && layout && <LayoutDialog layout={layout} onChange={setArranged} onClose={() => setArranging(false)} />}
   </>;
 }
 
-function Overview({ book, budgets, rows, latest, layout, plans, reserve, onAdd }: Data & { onAdd: () => void }) {
+function Overview({ book, budgets, rows, latest, layout, plans, reserve, onAdd, onSaved }: Data & { onAdd: () => void; onSaved: () => void }) {
   const { calendar } = useCurrency(); const now = today(); const month = monthKey(now, calendar); const before = shiftMonth(month, -1);
   const { byAccount, total } = useMemo(() => balances(book), [book]);
   const inMonth = (key: string) => rows.filter((row) => monthKey(row.occurred_on, calendar) === key);
@@ -65,7 +67,7 @@ function Overview({ book, budgets, rows, latest, layout, plans, reserve, onAdd }
   const running = (rows: Transaction[], length: number) => { const daily = Array<number>(length).fill(0); for (const row of rows) if (row.transaction_type === "expense") { const day = dateParts(row.occurred_on, calendar).d; if (day <= length) daily[day - 1] += Number(row.amount); } let sum = 0; return daily.map((value) => sum += value); };
   const accounts = byId(book.accounts); const categories = byId(book.categories);
   const breakdown = sumByCategory(current, "expense", book.categories);
-  const { data: prices } = useQuery(loadPrices); const [review, setReview] = useState(false);
+  const { data: prices } = useQuery(loadPrices); const [review, setReview] = useState(false); const [opened, setOpened] = useState<Transaction | null>(null);
   const holdings = { ...plans, people: plans.people ?? [] };
   // Compared with the same stretch of last month: a whole month against half a month would always look like good news.
   const untilToday = previous.filter((row) => dateParts(row.occurred_on, calendar).d <= dateParts(now, calendar).d); const soFar = totals(untilToday);
@@ -89,22 +91,22 @@ function Overview({ book, budgets, rows, latest, layout, plans, reserve, onAdd }
     // The first days of a month are when the last one is worth a look.
     review: dateParts(now, calendar).d <= 7 && previous.length > 0 && <section className="card review-card"><div><h2>مرور {monthName(before, calendar)} آماده است</h2><p>بیشترین خرج، پس‌انداز و مقایسه با ماه قبلش</p></div><AppButton icon="play" onClick={() => setReview(true)}>ببین</AppButton></section>,
     insights: insights.length > 0 && <Card title="به چشم می‌آید"><Insights items={insights} /></Card>,
-    forecast: holdings && <ForecastCard book={book} rules={plans.rules ?? []} cheques={plans.cheques} holdings={holdings} rows={rows} />,
+    forecast: holdings && <ForecastCard book={book} kept={reserve.amount} rules={plans.rules ?? []} cheques={plans.cheques} holdings={holdings} rows={rows} />,
     networth: holdings && prices && <NetWorthCard book={book} holdings={holdings} prices={prices} />,
     trend: <Card title="روند هزینه">{sums.expense || totals(previous).expense ? <SpendChart current={running(current, dateParts(now, calendar).d)} previous={running(previous, daysInMonth(before, calendar))} days={days} /> : <p className="hint">با ثبت اولین هزینه، روند این ماه را در کنار ماه قبل می‌بینی.</p>}</Card>,
     recent: <Card title="تراکنش‌های اخیر" aside={<Link href="/app/transactions">همه</Link>} className="card--list">
-        {latest.length ? latest.map((row) => <RecentRow key={row.id} row={row} text={describe(row, accounts, categories)} />) : <EmptyState icon="list" title="هنوز چیزی ثبت نشده"><p>با اولین تراکنش، تصویر مالی‌ات اینجا شکل می‌گیرد.</p><AppButton icon="plus" onClick={onAdd}>ثبت اولین تراکنش</AppButton></EmptyState>}
+        {latest.length ? latest.map((row) => <RecentRow key={row.id} row={row} text={describe(row, accounts, categories)} onOpen={() => setOpened(row)} />) : <EmptyState icon="list" title="هنوز چیزی ثبت نشده"><p>با اولین تراکنش، تصویر مالی‌ات اینجا شکل می‌گیرد.</p><AppButton icon="plus" onClick={onAdd}>ثبت اولین تراکنش</AppButton></EmptyState>}
       </Card>,
     spend: breakdown.length > 0 && <Card title="خرج این ماه" aside={<Link href="/app/reports">گزارش</Link>}><SpendDonut items={breakdown} from={monthStart(month, calendar)} /></Card>,
-    accounts: <Card title="حساب‌ها" aside={<Link href="/app/accounts">مدیریت</Link>} className="card--list">
-        {active(book.accounts).map((account) => <div className="row" key={account.id}><Badge icon={accountIcon(account.account_type)} color={swatch(account.color)} /><span className="row__text"><strong>{account.name}</strong><small>{ACCOUNT_TYPES[account.account_type]}</small></span><b><Money amount={byAccount.get(account.id) ?? 0} /></b></div>)}
+    accounts: <Card title="حساب‌ها" aside={<Link href="/app/accounts">مدیریت</Link>}>
+        {active(book.accounts).length > 0 && <Wallet accounts={active(book.accounts)} balance={(id) => byAccount.get(id) ?? 0} />}
         {!active(book.accounts).length && <p className="hint">هنوز حسابی نساخته‌ای.</p>}
       </Card>,
     budget: <Card title="بودجهٔ این ماه" aside={<Link href="/app/budgets">همه</Link>}>
         {tracked.length ? <div className="meters">{tracked.map((item) => <div key={item.id}><span><strong><Badge small icon={categoryIcon(item.category)} color={swatch(item.category?.color)} />{item.category?.name ?? "دستهٔ حذف‌شده"}</strong><small><Money amount={item.spent} compact /> از <Money amount={item.limit} compact /></small></span><Progress value={item.share} color={swatch(item.category?.color)} over={item.spent > item.limit} /></div>)}</div> : <p className="hint">برای دسته‌های پرخرجت سقف بگذار تا اینجا پیشرفتش را ببینی.</p>}
       </Card>,
     people: <PeopleCard people={plans?.people ?? null} />,
-    goals: plans && <GoalsCard goals={plans.goals} />,
+    goals: plans && <GoalsCard goals={plans.goals} onSaved={onSaved} />,
   };
 
   // One column puts the side below everything, so the accounts and the latest transactions move up, unless the user has arranged the cards.
@@ -118,13 +120,14 @@ function Overview({ book, budgets, rows, latest, layout, plans, reserve, onAdd }
     {holdings && <NetWorth worth={netWorth(book, holdings, prices ?? {})} />}
     <div className="overview__main">{main.map((id) => <Fragment key={id}>{cards[id]}</Fragment>)}</div>
     <div className="overview__side">{side.map((id) => <Fragment key={id}>{cards[id]}</Fragment>)}</div>
+    {opened && <OpenTransaction key={opened.id} book={book} row={opened} onClose={() => setOpened(null)} onSaved={onSaved} />}
     {review && <MonthReview book={book} month={before} onClose={() => setReview(false)} />}
   </div>;
 }
 
-function RecentRow({ row, text }: { row: Transaction; text: ReturnType<typeof describe> }) {
+function RecentRow({ row, text, onOpen }: { row: Transaction; text: ReturnType<typeof describe>; onOpen: () => void }) {
   const { formatDate } = useCurrency();
-  return <TransactionRow row={row} {...text} detail={`${text.detail} · ${formatDate(row.occurred_on)}`} />;
+  return <TransactionRow row={row} {...text} onClick={onOpen} detail={`${text.detail} · ${formatDate(row.occurred_on)}`} />;
 }
 
 function Delta({ now, before }: { now: number; before: number }) {

@@ -41,6 +41,7 @@ await A.until("document.body.innerText.includes('←')");
 ok("transfer without note renders", (await A.text()).includes("کارت بانکی ← نقدی"));
 // edit then cancel leaves the new form clean
 await A.click("خرید هفتگی");
+await A.click("ویرایش");
 await A.until("document.querySelector('dialog[open] .input--hero').value==='۴۵۰٬۰۰۰'");
 await A.ev("document.querySelector('dialog[open] [aria-label=بستن]').click()");
 await A.closed();

@@ -34,6 +34,8 @@ const paths = {
 };
 export type IconName = keyof typeof paths;
 export const isIcon = (name: string): name is IconName => Object.hasOwn(paths, name);
+/** For drawing an icon on a canvas. */
+export const iconPath = (name: IconName) => paths[name];
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   return <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
 }

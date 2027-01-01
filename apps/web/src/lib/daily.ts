@@ -21,6 +21,9 @@ export type Daily = {
 /** Everything in the accounts that can be spent. A credit card is not money. */
 function spendable(book: Book) { const { byAccount } = balances(book); return active(book.accounts).reduce((sum, item) => item.account_type === "credit" ? sum : sum + byAccount.get(item.id)!, book.unassigned); }
 
+/** A balance without what is kept aside. When that was touched already, nothing is left. */
+export const besides = (total: number, kept: number) => total < 0 ? total : Math.max(0, total - kept);
+
 /** Money that has not arrived is not counted: neither a late salary, nor what other people owe, nor a cheque that is not cleared. */
 export function daily(book: Book, plans: Plans, rows: Transaction[], calendar: Calendar, reserve: number, now = today()): Daily {
   const money = spendable(book) - reserve;

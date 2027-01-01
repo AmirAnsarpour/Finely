@@ -12,7 +12,7 @@ const list = (count: number, key?: number) => <div className="card card--list" k
 const plot = (key?: number) => <div className="card" key={key}><div className="card__header">{bone(120, 18)}</div><div className="skeleton__plot">{times(12, (index) => bone("100%", `${[34, 52, 41, 66, 48, 78, 58, 44, 70, 62, 86, 54][index]}%`, index))}</div></div>;
 const tiles = (count: number) => <div className="tiles">{times(count, (index) => <div className="card tile" key={index}><span className="tile__head"><i className="bone bone--badge" />{bone(widths[index % 5], 16)}</span>{bone(140, 24)}{bone("100%", 8)}{bone(170, 11)}</div>)}</div>;
 const hero = () => <section className="hero-card"><div>{bone(120, 13)}{bone(210, 36)}</div><dl>{bone(128, 64)}</dl></section>;
-const daily = () => <section className="hero-card hero-card--daily"><div className="hero__total">{bone(70, 13)}{bone(230, 40)}{bone("100%", 10)}{bone("80%", 13)}</div><div className="hero__today">{bone(150, 13)}{bone(150, 28)}{bone("90%", 12)}</div><div className="hero-card__tools">{times(4, (index) => bone(112, 42, index))}</div><dl>{times(3, (index) => bone(110, 50, index))}</dl></section>;
+const daily = () => <section className="hero-card hero-card--daily"><div className="hero__main"><div className="hero__total">{bone(70, 13)}{bone(110, 20)}</div><div className="hero__today">{bone(150, 13)}{bone(210, 46)}{bone("60%", 12)}</div></div><div className="hero-card__tools">{times(3, (index) => bone(112, 42, index))}</div><dl>{times(3, (index) => bone(110, 50, index))}</dl></section>;
 
 const shapes: Record<Shape, () => ReactNode> = {
   card: () => <div className="card skeleton__lines">{bone(150, 20)}{bone("80%")}{bone("60%")}{bone("70%")}</div>,

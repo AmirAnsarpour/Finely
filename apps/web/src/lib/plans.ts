@@ -6,6 +6,8 @@ import { createClient } from "@/lib/supabase/client";
 export type Goal = { id: string; name: string; target_amount: number; target_date: string | null; note: string; color: string; icon: string | null; goal_contributions: { id: string; amount: number; occurred_on: string }[] };
 export const loadGoals = () => fromStart((shared) => shared.goals, () => { const db = createClient(); return fetchAll<Goal>((from, to) => db.from("goals").select("id,name,target_amount,target_date,note,color,icon,goal_contributions(id,amount,occurred_on)", { count: "exact" }).is("archived_at", null).order("created_at", { ascending: false }).order("id").range(from, to)); });
 export const savedOf = (goal: Goal) => goal.goal_contributions.reduce((sum, item) => sum + Number(item.amount), 0);
+/** What is still missing; nothing once the goal is full. */
+export const leftOf = (goal: Goal) => Math.max(0, Number(goal.target_amount) - savedOf(goal));
 
 type Payment = { installment_number: number; paid_on: string | null };
 export type Installment = { id: string; name: string; creditor: string | null; monthly_amount: number; total_installments: number; start_on: string; color: string; note: string; installment_payments: Payment[] };
